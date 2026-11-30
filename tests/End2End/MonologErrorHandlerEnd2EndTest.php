@@ -104,7 +104,13 @@ final class MonologErrorHandlerEnd2EndTest extends WebTestCase
         $client->request('GET', '/missing-page');
 
         $this->assertSame(404, $client->getResponse()->getStatusCode());
-        $this->assertCapturedExceptions([\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class]);
+
+        // Symfony 8.2+ logs the exceptions of client errors at the WARNING level, below the level the handler captures
+        if (Kernel::VERSION_ID >= 80200) {
+            $this->assertCapturedExceptions([]);
+        } else {
+            $this->assertCapturedExceptions([\Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class]);
+        }
     }
 
     public function testIgnoredExceptionStillIgnored(): void
