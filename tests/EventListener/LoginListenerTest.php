@@ -845,6 +845,7 @@ final class AuthenticatedTokenStub extends AbstractToken
             $this->setUser($user);
         }
 
+        // @phpstan-ignore function.impossibleType (AbstractToken::setAuthenticated() only exists on Symfony < 6.0)
         if (version_compare(Kernel::VERSION, '5.4', '<') && method_exists($this, 'setAuthenticated')) {
             $this->setAuthenticated(true);
         } else {
