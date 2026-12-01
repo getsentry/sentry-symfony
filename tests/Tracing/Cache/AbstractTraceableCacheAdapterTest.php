@@ -385,6 +385,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
 
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
+        $this->assertInstanceOf(PruneableInterface::class, $adapter);
+
         $this->assertTrue($adapter->prune());
         $this->assertNotNull($transaction->getSpanRecorder());
 
@@ -405,6 +407,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
             ->willReturn($transaction);
 
         $adapter = $this->createCacheAdapter($this->createMock(static::getAdapterClassFqcn()));
+
+        $this->assertInstanceOf(PruneableInterface::class, $adapter);
 
         $this->assertFalse($adapter->prune());
         $this->assertNotNull($transaction->getSpanRecorder());
