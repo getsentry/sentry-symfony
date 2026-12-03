@@ -333,10 +333,19 @@ final class SchedulerListener implements ResetInterface
         [$count, $unit] = $calendarInterval;
 
         $run = $triggeredAt->setTimezone($from->getTimezone());
-        $delay = 0 === $jitterSeconds ? 0 : (self::getSecondOfDay($run) - self::getSecondOfDay($from) + 86400) % 86400;
+        $delay = 0;
+
+        if (0 !== $jitterSeconds) {
+            $delay = (self::getSecondOfDay($run) - self::getSecondOfDay($from) + 86400) % 86400;
+        }
+
+        if ($delay > $jitterSeconds) {
+            return null;
+        }
+
         $run = $run->setTimestamp($run->getTimestamp() - $delay);
 
-        if ($delay > $jitterSeconds || ('day' === $unit && 0 === $count % 7 && $run->format('w') !== $from->format('w')) || ('month' === $unit && $run->format('j') !== $from->format('j'))) {
+        if (!self::isOnTheStartDay($run, $from, $count, $unit)) {
             return null;
         }
 
@@ -373,6 +382,24 @@ final class SchedulerListener implements ResetInterface
         }
 
         return null;
+    }
+
+    /**
+     * Whether the run falls on the start's weekday for weekly intervals, or on its day of the month for monthly ones.
+     *
+     * @param 'day'|'month' $unit
+     */
+    private static function isOnTheStartDay(\DateTimeImmutable $run, \DateTimeImmutable $from, int $count, string $unit): bool
+    {
+        if ('day' === $unit && 0 === $count % 7) {
+            return $run->format('w') === $from->format('w');
+        }
+
+        if ('month' === $unit) {
+            return $run->format('j') === $from->format('j');
+        }
+
+        return true;
     }
 
     private static function getSecondOfDay(\DateTimeImmutable $date): int
