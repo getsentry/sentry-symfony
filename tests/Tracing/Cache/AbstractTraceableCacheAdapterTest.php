@@ -126,7 +126,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
 
     public function testGet(): void
     {
-        $callback = static function () {
+        $callback = static function (): string {
+            return 'bar';
         };
         $metadata = [];
         $transaction = new Transaction(new TransactionContext(), $this->hub);
@@ -144,6 +145,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
 
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
+        $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
+
         $this->assertSame('bar', $adapter->get('foo', $callback, 1.0, $metadata));
         $this->assertNotNull($transaction->getSpanRecorder());
 
@@ -158,6 +161,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
     public function testGetThrowsExceptionIfDecoratedAdapterDoesNotImplementTheCacheInterface(): void
     {
         $adapter = $this->createCacheAdapter($this->createMock(static::getAdapterClassFqcn()));
+
+        $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
 
         $this->expectException(\BadMethodCallException::class);
         $this->expectExceptionMessage(\sprintf('The %s::get() method is not supported because the decorated adapter does not implement the "Symfony\\Contracts\\Cache\\CacheInterface" interface.', \get_class($adapter)));
