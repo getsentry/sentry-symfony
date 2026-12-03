@@ -95,6 +95,8 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
+     *
+     * @param string $sql
      */
     public function prepare($sql): Statement
     {
@@ -111,6 +113,8 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
+     *
+     * @param mixed ...$args
      */
     public function query(?string $sql = null, ...$args): Result
     {
@@ -132,9 +136,12 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
      */
     public function exec(string $sql): int|string
     {
-        return $this->traceFunction(self::SPAN_OP_CONN_EXEC, $sql, function () use ($sql): int|string {
+        /** @var int|numeric-string $result */
+        $result = $this->traceFunction(self::SPAN_OP_CONN_EXEC, $sql, function () use ($sql): int|string {
             return $this->decoratedConnection->exec($sql);
         });
+
+        return $result;
     }
 
     /**
@@ -201,6 +208,8 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
+     *
+     * @return array<mixed>
      */
     public function errorInfo(): array
     {
