@@ -6,14 +6,8 @@ namespace Sentry\SentryBundle\Tests\End2End;
 
 use Sentry\Event;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithTracing;
-use Symfony\Bundle\FrameworkBundle\Client;
-use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\Response;
-
-if (!class_exists(KernelBrowser::class)) {
-    class_alias(Client::class, KernelBrowser::class);
-}
 
 /**
  * @runTestsInSeparateProcesses
@@ -62,6 +56,31 @@ class TracingEnd2EndTest extends WebTestCase
 
         $this->assertCount(0, StubTransport::$events, 'Ignored transaction should not be sent');
         $this->assertTracingEventCount(0);
+    }
+
+    public function testSubRequestWithoutRouteDoesNotFinishTheTransaction(): void
+    {
+        $client = static::createClient(['debug' => false]);
+
+        $client->request('GET', '/tracing/sub-request-without-route');
+
+        $response = $client->getResponse();
+
+        $this->assertInstanceOf(Response::class, $response);
+        $this->assertSame(200, $response->getStatusCode());
+
+        $transactions = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return 'GET tracing_sub_request_without_route' === $event->getTransaction();
+        }));
+
+        $this->assertCount(1, $transactions);
+
+        $spanOps = array_map(static function ($span): ?string {
+            return $span->getOp();
+        }, $transactions[0]->getSpans());
+
+        // The span was started after the sub-request, the transaction must still be open then
+        $this->assertContains('after.sub_request', $spanOps);
     }
 
     private function assertTracingEventCount(int $expectedCount): void
