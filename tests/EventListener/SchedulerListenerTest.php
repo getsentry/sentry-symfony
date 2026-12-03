@@ -40,6 +40,7 @@ use Symfony\Component\Scheduler\Messenger\SchedulerTransport;
 use Symfony\Component\Scheduler\Messenger\ServiceCallMessage;
 use Symfony\Component\Scheduler\RecurringMessage;
 use Symfony\Component\Scheduler\Schedule;
+use Symfony\Component\Scheduler\ScheduleProviderInterface;
 use Symfony\Component\Scheduler\Trigger\CallbackMessageProvider;
 use Symfony\Component\Scheduler\Trigger\StaticMessageProvider;
 
@@ -75,6 +76,11 @@ final class SchedulerListenerTest extends TestCase
      */
     private $schedule;
 
+    /**
+     * @var ScheduleProviderInterface|null
+     */
+    private $scheduleProvider;
+
     protected function setUp(): void
     {
         if (!class_exists(PreRunEvent::class)) {
@@ -103,10 +109,11 @@ final class SchedulerListenerTest extends TestCase
             });
 
         $this->schedule = new Schedule();
+        $this->scheduleProvider = null;
         $this->dispatcher = new EventDispatcher();
         $this->dispatcher->addSubscriber(new DispatchSchedulerEventListener(new ServiceLocator([
-            'default' => function (): Schedule { return $this->schedule; },
-            'reports' => function (): Schedule { return $this->schedule; },
+            'default' => function (): ScheduleProviderInterface { return $this->scheduleProvider ?? $this->schedule; },
+            'reports' => function (): ScheduleProviderInterface { return $this->scheduleProvider ?? $this->schedule; },
         ]), $this->dispatcher));
         $this->setListener(new SchedulerListener($this->hub));
     }
@@ -501,6 +508,44 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame(['default-app-other', 'default-app-other'], array_column($this->checkIns, 'slug'));
     }
 
+    public function testScheduleIsFetchedOncePerProvider(): void
+    {
+        $calls = 0;
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
+
+        for ($i = 0; $i < 3; ++$i) {
+            $this->consume($this->getScheduledEnvelope());
+        }
+
+        $this->assertSame(1, $calls);
+        $this->assertCount(6, $this->checkIns);
+    }
+
+    public function testScheduleIsFetchedAgainWhenTheMessageIsMissing(): void
+    {
+        $calls = 0;
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
+
+        $this->consume($this->getScheduledEnvelope());
+        $this->schedule->add(RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:other')));
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+        }
+
+        $this->assertSame(2, $calls);
+        $this->assertSame([
+            'default-send-daily-report-message',
+            'default-send-daily-report-message',
+            'default-send-daily-report-message',
+            'default-send-daily-report-message',
+            'default-app-other',
+            'default-app-other',
+        ], array_column($this->checkIns, 'slug'));
+    }
+
     public function testMessageMissingFromTheScheduleIsNotReported(): void
     {
         $recurringMessage = RecurringMessage::cron('0 * * * *', new SendDailyReportMessage());
@@ -508,6 +553,36 @@ final class SchedulerListenerTest extends TestCase
         $this->consume(new Envelope(new SendDailyReportMessage(), [new ScheduledStamp($this->createContext($recurringMessage))]));
 
         $this->assertSame([], $this->checkIns);
+    }
+
+    /**
+     * Returns a provider that builds a new schedule on every call, like one that reads it from a config.
+     */
+    private function createScheduleProvider(int &$calls): ScheduleProviderInterface
+    {
+        return new class(function () use (&$calls): Schedule {
+            ++$calls;
+
+            return clone $this->schedule;
+        }) implements ScheduleProviderInterface {
+            /**
+             * @var \Closure(): Schedule
+             */
+            private $getSchedule;
+
+            /**
+             * @param \Closure(): Schedule $getSchedule
+             */
+            public function __construct(\Closure $getSchedule)
+            {
+                $this->getSchedule = $getSchedule;
+            }
+
+            public function getSchedule(): Schedule
+            {
+                return ($this->getSchedule)();
+            }
+        };
     }
 
     private function setListener(SchedulerListener $listener): void

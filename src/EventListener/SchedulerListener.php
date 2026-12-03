@@ -21,6 +21,7 @@ use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Scheduler\Generator\MessageContext;
 use Symfony\Component\Scheduler\Messenger\ServiceCallMessage;
 use Symfony\Component\Scheduler\Schedule;
+use Symfony\Component\Scheduler\ScheduleProviderInterface;
 use Symfony\Component\Scheduler\Trigger\StaticMessageProvider;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -59,6 +60,13 @@ final class SchedulerListener implements ResetInterface
     private $preRunEvent;
 
     /**
+     * Symfony 8.1 and older get each schedule once per worker, and a provider can build a new one on every call.
+     *
+     * @var \SplObjectStorage<ScheduleProviderInterface, Schedule>
+     */
+    private $schedules;
+
+    /**
      * Workers check every run, so each warning is logged once per slug or message per process.
      *
      * @var array<string, true>
@@ -69,6 +77,7 @@ final class SchedulerListener implements ResetInterface
     {
         $this->hub = $hub;
         $this->sendersLocator = $sendersLocator;
+        $this->schedules = new \SplObjectStorage();
     }
 
     /**
@@ -126,7 +135,7 @@ final class SchedulerListener implements ResetInterface
     {
         $message = $event->getMessage();
         $context = $event->getMessageContext();
-        $slug = $this->getMonitorSlug($event->getSchedule()->getSchedule(), $context, $message);
+        $slug = $this->getMonitorSlug($this->getSchedule($event->getSchedule(), $context), $context, $message);
 
         if (null === $slug) {
             return;
@@ -173,6 +182,27 @@ final class SchedulerListener implements ResetInterface
         } catch (\Throwable $exception) {
             $this->logException($exception);
         }
+    }
+
+    /**
+     * Gets the schedule again when the cached one doesn't have the message, in case the schedule changed.
+     */
+    private function getSchedule(ScheduleProviderInterface $provider, MessageContext $context): Schedule
+    {
+        if ($this->schedules->contains($provider)) {
+            $schedule = $this->schedules[$provider];
+
+            foreach ($schedule->getRecurringMessages() as $recurringMessage) {
+                if ($recurringMessage->getId() === $context->id) {
+                    return $schedule;
+                }
+            }
+        }
+
+        $schedule = $provider->getSchedule();
+        $this->schedules[$provider] = $schedule;
+
+        return $schedule;
     }
 
     private function getKey(MessageContext $context, object $message): string
