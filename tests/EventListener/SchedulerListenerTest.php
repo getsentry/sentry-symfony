@@ -830,8 +830,11 @@ final class SchedulerListenerTest extends TestCase
         yield 'every hour' => [static function () { return new PeriodicalTrigger('1 hour'); }, $interval(1, 'hour')];
         yield 'every hour in seconds' => [static function () { return new PeriodicalTrigger(3600); }, $interval(1, 'hour')];
         yield 'every hour with jitter' => [static function () { return new JitterTrigger(new PeriodicalTrigger('1 hour')); }, $interval(1, 'hour')];
-        yield 'every day' => [static function () { return new PeriodicalTrigger('P1D'); }, $interval(1, 'day')];
-        yield 'every week' => [static function () { return new PeriodicalTrigger('P1W'); }, $interval(1, 'week')];
+        // Newer Symfony versions read ISO day intervals as calendar intervals, which keep the time of day
+        $isoDaysAreCalendar = class_exists(PeriodicalTrigger::class) && 'every P1D' === (string) new PeriodicalTrigger('P1D');
+
+        yield 'every day' => [static function () { return new PeriodicalTrigger('P1D'); }, $isoDaysAreCalendar ? $crontab('0 0 * * *') : $interval(1, 'day')];
+        yield 'every week' => [static function () { return new PeriodicalTrigger('P1W'); }, $isoDaysAreCalendar ? $crontab('0 0 * * 4') : $interval(1, 'week')];
         yield 'every 30 seconds' => [static function () { return new PeriodicalTrigger(30); }, null];
         yield 'every 90 seconds' => [static function () { return new PeriodicalTrigger(90); }, null];
         yield 'periodical subclass' => [static function () { return new class(3600) extends PeriodicalTrigger {}; }, null];
