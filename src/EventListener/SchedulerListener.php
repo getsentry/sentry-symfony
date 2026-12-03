@@ -299,6 +299,11 @@ final class SchedulerListener implements ResetInterface
                 return $from instanceof \DateTimeImmutable ? self::createCalendarMonitorConfig($interval, $from, $context->triggeredAt, $jitterSeconds) : null;
             }
 
+            // Without the property, a calendar interval would look like a fixed one
+            if (!property_exists(PeriodicalTrigger::class, 'interval')) {
+                return null;
+            }
+
             $seconds = self::getFixedIntervalSeconds($trigger, $context->triggeredAt);
 
             if (null === $seconds || $seconds < 60 || 0.0 !== fmod($seconds, 60)) {
