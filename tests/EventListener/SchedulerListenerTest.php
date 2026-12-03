@@ -554,10 +554,10 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @dataProvider commandOrServiceCallClassDataProvider
      */
-    public function testCommandOrServiceCallClassDoesNotExclude(object $message, string $excluded): void
+    public function testCommandOrServiceCallClassDoesNotExclude(callable $createMessage, string $excluded): void
     {
         $this->setListener(new SchedulerListener($this->hub, null, [$excluded]));
-        $this->schedule->add(RecurringMessage::cron('0 0 * * *', $message));
+        $this->schedule->add(RecurringMessage::cron('0 0 * * *', $createMessage()));
 
         $this->consume($this->getScheduledEnvelope());
 
@@ -565,13 +565,15 @@ final class SchedulerListenerTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{object, string}>
+     * @return iterable<string, array{callable(): object, string}>
      */
     public function commandOrServiceCallClassDataProvider(): iterable
     {
-        yield 'command' => [new RunCommandMessage('app:send-report'), RunCommandMessage::class];
-        yield 'command with a regular expression' => [new RunCommandMessage('app:send-report'), '/RunCommandMessage$/'];
-        yield 'service call' => [new ServiceCallMessage('app.report_sender', 'send'), ServiceCallMessage::class];
+        $command = static function (): object { return new RunCommandMessage('app:send-report'); };
+
+        yield 'command' => [$command, RunCommandMessage::class];
+        yield 'command with a regular expression' => [$command, '/RunCommandMessage$/'];
+        yield 'service call' => [static function (): object { return new ServiceCallMessage('app.report_sender', 'send'); }, ServiceCallMessage::class];
     }
 
     public function testInvalidRegularExpressionIsLoggedAndIgnored(): void
@@ -1024,7 +1026,10 @@ final class SchedulerListenerTest extends TestCase
     private function createScheduleProvider(int &$calls): ScheduleProviderInterface
     {
         return new class(function () use (&$calls): Schedule {
-            ++$calls;
+            // Symfony 8.2+ also gets the schedule for every event, so only the listener's calls are counted
+            if (\in_array(SchedulerListener::class, array_column(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), 'class'), true)) {
+                ++$calls;
+            }
 
             return clone $this->schedule;
         }) implements ScheduleProviderInterface {
