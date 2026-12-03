@@ -198,7 +198,7 @@ final class SchedulerListener implements ResetInterface
      */
     private function getSchedule(ScheduleProviderInterface $provider, MessageContext $context): Schedule
     {
-        if ($this->schedules->contains($provider)) {
+        if (isset($this->schedules[$provider])) {
             $schedule = $this->schedules[$provider];
 
             foreach ($schedule->getRecurringMessages() as $recurringMessage) {

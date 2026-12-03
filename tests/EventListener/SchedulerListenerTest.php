@@ -679,7 +679,10 @@ final class SchedulerListenerTest extends TestCase
     private function createScheduleProvider(int &$calls): ScheduleProviderInterface
     {
         return new class(function () use (&$calls): Schedule {
-            ++$calls;
+            // Symfony 8.2+ also gets the schedule for every event, so only the listener's calls are counted
+            if (\in_array(SchedulerListener::class, array_column(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), 'class'), true)) {
+                ++$calls;
+            }
 
             return clone $this->schedule;
         }) implements ScheduleProviderInterface {
