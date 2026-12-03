@@ -370,7 +370,7 @@ final class Configuration implements ConfigurationInterface
                     ->fixXmlConfig('excluded_message')
                     ->children()
                         ->arrayNode('excluded_messages')
-                            ->info('Message classes, command names or monitor slugs that are not monitored. Values wrapped in slashes are regular expressions.')
+                            ->info('Message classes, commands, service calls or monitor slugs that are not monitored. Values wrapped in slashes are regular expressions.')
                             ->scalarPrototype()
                                 ->cannotBeEmpty()
                                 ->validate()

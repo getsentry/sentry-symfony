@@ -79,7 +79,7 @@ final class SchedulerListener implements ResetInterface
     private $loggedWarnings = [];
 
     /**
-     * @param string[] $excludedMessages Message classes, command names or monitor slugs, or regular expressions wrapped in slashes
+     * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
      */
     public function __construct(HubInterface $hub, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [])
     {
@@ -347,13 +347,16 @@ final class SchedulerListener implements ResetInterface
     private function isExcluded(string $slug, object $message): bool
     {
         $message = self::unwrap($message);
-        $names = [$slug, \get_class($message)];
+        $names = [$slug];
 
+        // Their class would match every command or service call
         if ($message instanceof RunCommandMessage) {
             $names[] = (string) $message;
             $names[] = explode(' ', trim((string) $message))[0];
         } elseif ($message instanceof ServiceCallMessage) {
             $names[] = (string) $message;
+        } else {
+            $names[] = \get_class($message);
         }
 
         foreach ($this->excludedMessages as $excluded) {

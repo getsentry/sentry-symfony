@@ -532,6 +532,29 @@ final class SchedulerListenerTest extends TestCase
         yield 'regular expression with flags' => ['/^DEFAULT-SEND-/i'];
     }
 
+    /**
+     * @dataProvider commandOrServiceCallClassDataProvider
+     */
+    public function testCommandOrServiceCallClassDoesNotExclude(object $message, string $excluded): void
+    {
+        $this->setListener(new SchedulerListener($this->hub, null, [$excluded]));
+        $this->schedule->add(RecurringMessage::cron('0 0 * * *', $message));
+
+        $this->consume($this->getScheduledEnvelope());
+
+        $this->assertCount(2, $this->checkIns);
+    }
+
+    /**
+     * @return iterable<string, array{object, string}>
+     */
+    public function commandOrServiceCallClassDataProvider(): iterable
+    {
+        yield 'command' => [new RunCommandMessage('app:send-report'), RunCommandMessage::class];
+        yield 'command with a regular expression' => [new RunCommandMessage('app:send-report'), '/RunCommandMessage$/'];
+        yield 'service call' => [new ServiceCallMessage('app.report_sender', 'send'), ServiceCallMessage::class];
+    }
+
     public function testInvalidRegularExpressionIsLoggedAndIgnored(): void
     {
         $this->logger->expects($this->once())
