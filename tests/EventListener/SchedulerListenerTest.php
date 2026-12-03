@@ -423,7 +423,7 @@ final class SchedulerListenerTest extends TestCase
         yield 'service call with __invoke' => ['default', static function () { return new ServiceCallMessage('App\Report\Sender'); }, 'default-app-report-sender'];
         yield 'message in an envelope' => ['default', static function () { return new Envelope(new SendDailyReportMessage()); }, 'default-send-daily-report-message'];
         yield 'named schedule' => ['reports', static function () { return new SendDailyReportMessage(); }, 'reports-send-daily-report-message'];
-        yield 'long slug' => ['default', static function () { return new RunCommandMessage('app:a-very-long-command-name --with-many --options --and-more'); }, 'default-app-a-very-long-command-name-with-many-opt'];
+        yield 'long slug' => ['default', static function () { return new RunCommandMessage('app:a-very-long-command-name --with-many --options --and-more'); }, 'default-app-a-very-long-command-name-with-fafdd943'];
     }
 
     /**
@@ -463,11 +463,25 @@ final class SchedulerListenerTest extends TestCase
         yield 'message class' => [$report, $report, 'default-send-daily-report-message'];
         yield 'command' => [$command('app:send-report'), $command('app:send-report'), 'default-app-send-report'];
         yield 'redispatched message' => [static function (): object { return new RedispatchMessage(new SendDailyReportMessage(), 'async'); }, $report, 'default-send-daily-report-message'];
-        yield 'slug cut to the same length' => [
-            $command('app:a-very-long-command-name --with-many --options --first'),
-            $command('app:a-very-long-command-name --with-many --options --second'),
-            'default-app-a-very-long-command-name-with-many-opt',
-        ];
+    }
+
+    public function testLongSlugsThatShareAPrefixAreReported(): void
+    {
+        $this->schedule->add(
+            RecurringMessage::cron('0 * * * *', new RunCommandMessage('app:a-very-long-command-name --with-many --options --first')),
+            RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:a-very-long-command-name --with-many --options --second'))
+        );
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+        }
+
+        $this->assertSame([
+            'default-app-a-very-long-command-name-with-d839cfb0',
+            'default-app-a-very-long-command-name-with-d839cfb0',
+            'default-app-a-very-long-command-name-with-883b2e93',
+            'default-app-a-very-long-command-name-with-883b2e93',
+        ], array_column($this->checkIns, 'slug'));
     }
 
     public function testMessageOfAnotherProviderIsReported(): void

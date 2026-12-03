@@ -268,7 +268,14 @@ final class SchedulerListener implements ResetInterface
 
         $slug = trim((string) preg_replace('/[^a-z0-9_]+/', '-', strtolower($scheduleName . '-' . $name)), '-');
 
-        return rtrim(substr($slug, 0, self::MAX_SLUG_LENGTH), '-');
+        if (\strlen($slug) <= self::MAX_SLUG_LENGTH) {
+            return $slug;
+        }
+
+        // The hash keeps slugs that share a long prefix apart
+        $hash = hash('crc32b', $slug);
+
+        return rtrim(substr($slug, 0, self::MAX_SLUG_LENGTH - \strlen($hash) - 1), '-') . '-' . $hash;
     }
 
     private static function getMessageName(object $message): ?string
