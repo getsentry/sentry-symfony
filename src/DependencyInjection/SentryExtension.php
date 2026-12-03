@@ -128,6 +128,10 @@ final class SentryExtension extends ConfigurableExtension
             $options['traces_sampler'] = new Reference($options['traces_sampler']);
         }
 
+        if (\is_array($options) && \is_string($options['profiles_sampler'] ?? null)) {
+            $options['profiles_sampler'] = new Reference($options['profiles_sampler']);
+        }
+
         if (isset($options['before_send'])) {
             $options['before_send'] = new Reference($options['before_send']);
         }
@@ -299,7 +303,10 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerTracingConfiguration(ContainerBuilder $container, array $config): void
     {
-        $container->setParameter('sentry.tracing.enabled', $config['enabled']);
+        /** @var bool|string $tracingEnabled */
+        $tracingEnabled = $config['enabled'];
+
+        $container->setParameter('sentry.tracing.enabled', $tracingEnabled);
 
         // If an env placeholder is used here, it will resolve to true. Only an explicit
         // 'false' will remove the definition
@@ -311,7 +318,10 @@ final class SentryExtension extends ConfigurableExtension
             return;
         }
 
-        $container->getDefinition(TracingConsoleListener::class)->replaceArgument(1, $config['console']['excluded_commands']);
+        /** @var array{excluded_commands: string[]} $consoleConfig */
+        $consoleConfig = $config['console'];
+
+        $container->getDefinition(TracingConsoleListener::class)->replaceArgument(1, $consoleConfig['excluded_commands']);
 
         foreach ([TracingRequestListener::class, TracingSubRequestListener::class, TracingConsoleListener::class] as $listener) {
             $container->getDefinition($listener)->setArgument('$enabled', $config['enabled']);
