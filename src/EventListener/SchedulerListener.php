@@ -289,18 +289,19 @@ final class SchedulerListener implements ResetInterface
 
         // Subclasses can compute other run dates
         if (null !== $trigger && PeriodicalTrigger::class === \get_class($trigger)) {
-            $seconds = self::getProperty($trigger, 'intervalInSeconds');
+            $interval = self::getProperty($trigger, 'interval');
 
-            // Zero for calendar intervals, such as "1 day", which keep the time of day across DST changes
-            if (0.0 === $seconds) {
-                $interval = self::getProperty($trigger, 'interval');
+            // Only calendar intervals, such as "1 day", which keep the time of day across DST changes, are a \DateInterval
+            if ($interval instanceof \DateInterval) {
                 // Without a start, the trigger starts on its first run, which a worker that only consumes the message never makes
                 $from = self::getProperty($trigger, 'from') ?? (0 === $jitterSeconds ? $context->triggeredAt : null);
 
-                return $interval instanceof \DateInterval && $from instanceof \DateTimeImmutable ? self::createCalendarMonitorConfig($interval, $from, $context->triggeredAt, $jitterSeconds) : null;
+                return $from instanceof \DateTimeImmutable ? self::createCalendarMonitorConfig($interval, $from, $context->triggeredAt, $jitterSeconds) : null;
             }
 
-            if (!\is_float($seconds) || $seconds < 60 || 0.0 !== fmod($seconds, 60)) {
+            $seconds = self::getFixedIntervalSeconds($trigger, $context->triggeredAt);
+
+            if (null === $seconds || $seconds < 60 || 0.0 !== fmod($seconds, 60)) {
                 return null;
             }
 
@@ -445,8 +446,23 @@ final class SchedulerListener implements ResetInterface
     }
 
     /**
-     * PeriodicalTrigger has no getters for its interval and start, so they're read from its
-     * properties. If one changes, the message isn't monitored.
+     * Measures the time between two runs on a copy, since getting a run date sets the start of a trigger that has none.
+     */
+    private static function getFixedIntervalSeconds(PeriodicalTrigger $trigger, \DateTimeImmutable $triggeredAt): ?float
+    {
+        $probe = clone $trigger;
+        $first = $probe->getNextRunDate($triggeredAt);
+        $second = null !== $first ? $probe->getNextRunDate($first) : null;
+
+        if (null === $first || null === $second) {
+            return null;
+        }
+
+        return ($second->getTimestamp() - $first->getTimestamp()) + ((int) $second->format('u') - (int) $first->format('u')) / 1000000;
+    }
+
+    /**
+     * PeriodicalTrigger has no getters for calendar intervals, so they're read from its properties.
      *
      * @return mixed
      */
