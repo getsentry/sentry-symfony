@@ -25,6 +25,7 @@ use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Scheduler\Generator\MessageContext;
 use Symfony\Component\Scheduler\Messenger\ServiceCallMessage;
 use Symfony\Component\Scheduler\Schedule;
+use Symfony\Component\Scheduler\ScheduleProviderInterface;
 use Symfony\Component\Scheduler\Trigger\AbstractDecoratedTrigger;
 use Symfony\Component\Scheduler\Trigger\CronExpressionTrigger;
 use Symfony\Component\Scheduler\Trigger\JitterTrigger;
@@ -80,6 +81,13 @@ final class SchedulerListener implements ResetInterface
     private $preRunEvent;
 
     /**
+     * Symfony 8.1 and older get each schedule once per worker, and a provider can build a new one on every call.
+     *
+     * @var \SplObjectStorage<ScheduleProviderInterface, Schedule>
+     */
+    private $schedules;
+
+    /**
      * Workers check every run, so each warning is logged once per process.
      *
      * @var array<string, true>
@@ -87,13 +95,14 @@ final class SchedulerListener implements ResetInterface
     private $loggedWarnings = [];
 
     /**
-     * @param string[] $excludedMessages Message classes, command names or monitor slugs, or regular expressions wrapped in slashes
+     * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
      */
     public function __construct(HubInterface $hub, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [])
     {
         $this->hub = $hub;
         $this->sendersLocator = $sendersLocator;
         $this->excludedMessages = $excludedMessages;
+        $this->schedules = new \SplObjectStorage();
     }
 
     /**
@@ -151,7 +160,7 @@ final class SchedulerListener implements ResetInterface
     {
         $message = $event->getMessage();
         $context = $event->getMessageContext();
-        $schedule = $event->getSchedule()->getSchedule();
+        $schedule = $this->getSchedule($event->getSchedule(), $context);
         $slug = $this->getMonitorSlug($schedule, $context, $message);
 
         if (null === $slug) {
@@ -208,6 +217,27 @@ final class SchedulerListener implements ResetInterface
         } catch (\Throwable $exception) {
             $this->logException($exception);
         }
+    }
+
+    /**
+     * Gets the schedule again when the cached one doesn't have the message, in case the schedule changed.
+     */
+    private function getSchedule(ScheduleProviderInterface $provider, MessageContext $context): Schedule
+    {
+        if ($this->schedules->contains($provider)) {
+            $schedule = $this->schedules[$provider];
+
+            foreach ($schedule->getRecurringMessages() as $recurringMessage) {
+                if ($recurringMessage->getId() === $context->id) {
+                    return $schedule;
+                }
+            }
+        }
+
+        $schedule = $provider->getSchedule();
+        $this->schedules[$provider] = $schedule;
+
+        return $schedule;
     }
 
     private function getKey(MessageContext $context, object $message): string
@@ -611,7 +641,14 @@ final class SchedulerListener implements ResetInterface
 
         $slug = trim((string) preg_replace('/[^a-z0-9_]+/', '-', strtolower($scheduleName . '-' . $name)), '-');
 
-        return rtrim(substr($slug, 0, self::MAX_SLUG_LENGTH), '-');
+        if (\strlen($slug) <= self::MAX_SLUG_LENGTH) {
+            return $slug;
+        }
+
+        // The hash keeps slugs that share a long prefix apart
+        $hash = hash('crc32b', $slug);
+
+        return rtrim(substr($slug, 0, self::MAX_SLUG_LENGTH - \strlen($hash) - 1), '-') . '-' . $hash;
     }
 
     private static function getMessageName(object $message): ?string
@@ -674,13 +711,16 @@ final class SchedulerListener implements ResetInterface
     private function isExcluded(string $slug, object $message): bool
     {
         $message = self::unwrap($message);
-        $names = [$slug, \get_class($message)];
+        $names = [$slug];
 
+        // Their class would match every command or service call
         if ($message instanceof RunCommandMessage) {
             $names[] = (string) $message;
             $names[] = explode(' ', trim((string) $message))[0];
         } elseif ($message instanceof ServiceCallMessage) {
             $names[] = (string) $message;
+        } else {
+            $names[] = \get_class($message);
         }
 
         foreach ($this->excludedMessages as $excluded) {
