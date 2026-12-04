@@ -201,11 +201,6 @@ parameters:
 			path: src/Tracing/HttpClient/TraceableResponseForV6.php
 
 		-
-			message: "#^Function Symfony\\\\Component\\\\DependencyInjection\\\\Loader\\\\Configurator\\\\ref not found\\.$#"
-			count: 1
-			path: tests/DependencyInjection/Fixtures/php/release_option_fallback_to_env_var.php
-
-		-
 			message: "#^Cannot access offset 'class_serializers' on mixed\\.$#"
 			count: 1
 			path: tests/DependencyInjection/SentryExtensionTest.php
