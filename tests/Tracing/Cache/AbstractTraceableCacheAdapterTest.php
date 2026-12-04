@@ -188,6 +188,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
 
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
+        $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
+
         $this->assertTrue($adapter->delete('foo'));
         $this->assertNotNull($transaction->getSpanRecorder());
 
@@ -202,6 +204,8 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
     public function testDeleteThrowsExceptionIfDecoratedAdapterDoesNotImplementTheCacheInterface(): void
     {
         $adapter = $this->createCacheAdapter($this->createMock(static::getAdapterClassFqcn()));
+
+        $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
 
         $this->expectException(\BadMethodCallException::class);
         $this->expectExceptionMessage(\sprintf('The %s::delete() method is not supported because the decorated adapter does not implement the "Symfony\\Contracts\\Cache\\CacheInterface" interface.', \get_class($adapter)));
