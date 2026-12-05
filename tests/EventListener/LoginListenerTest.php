@@ -220,6 +220,7 @@ final class LoginListenerTest extends TestCase
                     return new SwitchUserToken(
                         new UserWithIdentifierStub(),
                         null,
+                        // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $providerKey as its third argument)
                         'foo_provider',
                         ['ROLE_USER'],
                         // @phpstan-ignore-next-line
