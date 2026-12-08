@@ -652,8 +652,11 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertTrue($container->hasDefinition(ConsoleInputSerializer::class));
 
-        $optionsDefinition = $container->getDefinition('sentry.client.options');
-        $classSerializers = $optionsDefinition->getArgument(0)['class_serializers'];
+        $options = $container->getDefinition('sentry.client.options')->getArgument(0);
+
+        $this->assertIsArray($options);
+
+        $classSerializers = $options['class_serializers'];
 
         $this->assertIsArray($classSerializers);
         $this->assertArrayHasKey(InputInterface::class, $classSerializers);
