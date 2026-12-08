@@ -435,6 +435,7 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
         $decoratedAdapter->expects($this->once())
             ->method('reset');
 
+        /** @var TDecoratedCacheAdapter $decoratedAdapter */
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
         $this->assertInstanceOf(ResettableInterface::class, $adapter);
