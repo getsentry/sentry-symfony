@@ -90,7 +90,11 @@ final class SentryExtension extends ConfigurableExtension
         $this->registerConfiguration($container, $mergedConfig);
         $this->registerErrorListenerConfiguration($container, $mergedConfig);
         $this->registerMonologHandlerConfiguration($container, $mergedConfig);
-        $this->registerMessengerListenerConfiguration($container, $mergedConfig['messenger']);
+
+        /** @var array<string, mixed> $messengerConfig */
+        $messengerConfig = $mergedConfig['messenger'];
+
+        $this->registerMessengerListenerConfiguration($container, $messengerConfig);
         $this->registerSchedulerListenerConfiguration($container, $mergedConfig);
         $this->registerTracingConfiguration($container, $mergedConfig['tracing']);
         $this->registerDbalTracingConfiguration($container, $mergedConfig['tracing']);
