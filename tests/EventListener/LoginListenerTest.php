@@ -92,7 +92,7 @@ final class LoginListenerTest extends TestCase
         $this->listener->handleKernelRequestEvent(new RequestEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
         ));
 
         $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
@@ -220,7 +220,9 @@ final class LoginListenerTest extends TestCase
                 if (version_compare(Kernel::VERSION, '5.0.0', '<')) {
                     return new SwitchUserToken(
                         new UserWithIdentifierStub(),
+                        // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $credentials as its second argument)
                         null,
+                        // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $providerKey as its third argument)
                         'foo_provider',
                         ['ROLE_USER'],
                         // @phpstan-ignore-next-line
@@ -335,7 +337,7 @@ final class LoginListenerTest extends TestCase
         $this->listener->handleKernelRequestEvent(new RequestEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
         ));
     }
 
@@ -549,7 +551,7 @@ final class LoginListenerTest extends TestCase
         $this->listener->handleKernelRequestEvent(new RequestEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
         ));
 
         $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
@@ -707,7 +709,16 @@ final class LoginListenerTest extends TestCase
         return new RequestEvent(
             $this->createMock(HttpKernelInterface::class),
             $request,
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
+        );
+    }
+
+    private function getMainRequestType(): int
+    {
+        return (int) \constant(
+            \defined(HttpKernelInterface::class . '::MAIN_REQUEST')
+                ? HttpKernelInterface::class . '::MAIN_REQUEST'
+                : HttpKernelInterface::class . '::MASTER_REQUEST'
         );
     }
 }
@@ -778,6 +789,7 @@ final class AuthenticatedTokenStub extends AbstractToken
             $this->setUser($user);
         }
 
+        // @phpstan-ignore function.impossibleType (AbstractToken::setAuthenticated() only exists on Symfony < 6.0)
         if (version_compare(Kernel::VERSION, '5.4', '<') && method_exists($this, 'setAuthenticated')) {
             $this->setAuthenticated(true);
         } else {

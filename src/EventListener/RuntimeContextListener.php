@@ -23,6 +23,8 @@ final class RuntimeContextListener implements ResetInterface
     /**
      * Keep Sentry as an explicit dependency so the container initializes
      * it and binds the client before this listener handles requests.
+     *
+     * @phpstan-ignore-next-line The Sentry service is only injected for its initialization side effect
      */
     public function __construct(Sentry $sentry)
     {
