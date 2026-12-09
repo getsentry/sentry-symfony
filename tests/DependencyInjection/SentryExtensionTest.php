@@ -588,10 +588,18 @@ abstract class SentryExtensionTest extends TestCase
         $options = $container->getDefinition('sentry.client.options')->getArgument(0);
 
         $this->assertIsArray($options);
-        $this->assertSame(
-            array_merge([$container->getParameter('kernel.project_dir')], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))),
-            $options['prefixes']
-        );
+        $this->assertInstanceOf(Definition::class, $options['prefixes']);
+
+        $previousIncludePath = set_include_path('/foo' . \PATH_SEPARATOR . '/bar');
+
+        try {
+            $this->assertSame(
+                [$container->getParameter('kernel.project_dir'), '/foo', '/bar'],
+                $container->resolveServices($options['prefixes'])
+            );
+        } finally {
+            set_include_path((string) $previousIncludePath);
+        }
     }
 
     public function testConsoleInputSerializerIsRegisteredAndResolvesAsClassSerializer(): void

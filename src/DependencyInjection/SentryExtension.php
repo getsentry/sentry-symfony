@@ -116,7 +116,19 @@ final class SentryExtension extends ConfigurableExtension
         }
 
         if (\is_array($options) && [] === ($options['prefixes'] ?? [])) {
-            $options['prefixes'] = array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: '')));
+            $includePath = (new Definition('array'))
+                ->setFactory('explode')
+                ->setArguments([
+                    (new Definition('string'))->setFactory('constant')->setArguments(['PATH_SEPARATOR']),
+                    (new Definition('string'))->setFactory('get_include_path'),
+                ]);
+
+            $options['prefixes'] = (new Definition('array'))
+                ->setFactory('array_merge')
+                ->setArguments([
+                    ['%kernel.project_dir%'],
+                    (new Definition('array'))->setFactory('array_filter')->setArguments([$includePath]),
+                ]);
         }
 
         if (!$container->hasParameter('kernel.build_dir')) {
