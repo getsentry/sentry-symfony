@@ -18,6 +18,7 @@ use Sentry\Tracing\TransactionContext;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
+use Twig\TwigFunction;
 
 use function Sentry\continueTrace;
 use function Sentry\startTransaction;
@@ -34,6 +35,16 @@ final class SentryExtensionTest extends TestCase
     protected function tearDown(): void
     {
         SentrySdk::init(new NoOpClient());
+    }
+
+    public function testGetFunctions(): void
+    {
+        $extension = new SentryExtension();
+        $functionNames = array_map(static function (TwigFunction $function): string {
+            return $function->getName();
+        }, $extension->getFunctions());
+
+        $this->assertSame(['sentry_trace_meta', 'sentry_baggage_meta'], $functionNames);
     }
 
     public function testTraceMetaFunctionWithNoActiveSpan(): void

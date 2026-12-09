@@ -23,10 +23,8 @@ use Symfony\Component\Console\Input\ArgvInput;
 /**
  * This listener handles all errors thrown while running a console command and
  * logs them to Sentry.
- *
- * @final since version 4.1
  */
-class ConsoleListener
+final class ConsoleListener
 {
     /**
      * @var Sentry

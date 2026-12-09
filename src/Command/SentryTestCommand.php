@@ -10,10 +10,7 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/**
- * @final since version 4.12
- */
-class SentryTestCommand extends Command
+final class SentryTestCommand extends Command
 {
     /**
      * @var Sentry
