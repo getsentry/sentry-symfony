@@ -376,8 +376,10 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerTwigTracingConfiguration(ContainerBuilder $container, array $config): void
     {
+        /** @var array<string, mixed> $twigConfig */
+        $twigConfig = $config['twig'];
         $isConfigEnabled = $this->isConfigEnabled($container, $config)
-            && $this->isConfigEnabled($container, $config['twig']);
+            && $this->isConfigEnabled($container, $twigConfig);
 
         if ($isConfigEnabled && !class_exists(TwigBundle::class)) {
             throw new \LogicException('Twig tracing support cannot be enabled because the symfony/twig-bundle Composer package is not installed.');
@@ -393,8 +395,10 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerCacheTracingConfiguration(ContainerBuilder $container, array $config): void
     {
+        /** @var array<string, mixed> $cacheConfig */
+        $cacheConfig = $config['cache'];
         $isConfigEnabled = $this->isConfigEnabled($container, $config)
-            && $this->isConfigEnabled($container, $config['cache']);
+            && $this->isConfigEnabled($container, $cacheConfig);
 
         if ($isConfigEnabled && !class_exists(CacheItem::class)) {
             throw new \LogicException('Cache tracing support cannot be enabled because the symfony/cache Composer package is not installed.');
@@ -408,8 +412,10 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerHttpClientTracingConfiguration(ContainerBuilder $container, array $config): void
     {
+        /** @var array<string, mixed> $httpClientConfig */
+        $httpClientConfig = $config['http_client'];
         $isConfigEnabled = $this->isConfigEnabled($container, $config)
-            && $this->isConfigEnabled($container, $config['http_client']);
+            && $this->isConfigEnabled($container, $httpClientConfig);
 
         if ($isConfigEnabled && !class_exists(HttpClient::class)) {
             throw new \LogicException('Http client tracing support cannot be enabled because the symfony/http-client Composer package is not installed.');

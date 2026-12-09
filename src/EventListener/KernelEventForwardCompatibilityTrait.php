@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\EventListener;
 
 use Symfony\Component\HttpKernel\Event\KernelEvent;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 /**
  * Provides forward compatibility with newer Symfony versions.
@@ -17,7 +18,7 @@ trait KernelEventForwardCompatibilityTrait
     {
         return method_exists($event, 'isMainRequest')
             ? $event->isMainRequest()
-            : $event->isMasterRequest()
+            : HttpKernelInterface::SUB_REQUEST !== $event->getRequestType()
         ;
     }
 }
