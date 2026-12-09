@@ -408,5 +408,13 @@ final class Configuration implements ConfigurationInterface
                     ->end()
                 ->end()
             ->end();
+
+        // Symfony 8.2+ resolves the `enabled` node of `canBeDisabled()` sections at compile time.
+        // Keep resolving it at runtime, so the tracing listeners can read the env var when they run.
+        $tracingEnabledNode = $rootNode->find('tracing.enabled');
+
+        if (method_exists($tracingEnabledNode, 'resolvesAtCompileTime')) {
+            $tracingEnabledNode->resolvesAtCompileTime(false);
+        }
     }
 }
