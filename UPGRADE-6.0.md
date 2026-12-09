@@ -68,6 +68,8 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
   The `sentry` handler type of the MonologBundle creates the removed `Sentry\Monolog\Handler` class, use the `service` handler type instead.
 
+- Removed `Sentry\SentryBundle\Monolog\LogsHandler`. Use `Sentry\Monolog\LogsHandler` directly instead, which now accepts Monolog level constants, `Monolog\Level` enum values, PSR-3 log level strings, and `Sentry\Logs\LogLevel` instances (invalid levels now throw an exception instead of falling back to `INFO`). Because `Sentry\Monolog\LogsHandler` and `Sentry\Monolog\LogToSentryIssueHandler` skip records containing a `\Throwable` in `context['exception']`, pair them with `Sentry\Monolog\ExceptionToSentryIssueHandler` if you also want logged exceptions captured as Sentry issues.
+
 - `buffer` handlers of the MonologBundle are now flushed before the scope of the request or command ends when they wrap a `Sentry\Monolog\LogToSentryIssueHandler` or `Sentry\Monolog\ExceptionToSentryIssueHandler` handler.
 
 - Removed the `sentry.options.send_default_pii` option and the legacy data collection it controlled. The `sentry.options.data_collection` option now always decides which data is collected automatically, and a `null` value applies the default of every option instead of keeping the legacy options.
@@ -140,7 +142,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - Error events get the name of the active transaction as their `transaction`, for example the one of the request or the console command, and otherwise the path of the request URL. Before, they only had a `transaction` when the `PATH_INFO` server variable was set.
 - The span that was active when a log was recorded is sent as the `span_id` of the log instead of the `sentry.trace.parent_span_id` attribute. `sentry.options.before_send_log` callbacks that read the attribute have to use `Log::getSpanId()`, and searches or alerts in Sentry that filter on the attribute have to be changed.
-- The `Sentry\SentryBundle\Monolog\LogsHandler` and `Sentry\Monolog\LogsHandler` handlers replace PSR-3 placeholders such as `{user}` with the matching values of the record context, so the body of the log changes from the template to the interpolated message. The template is sent as the `sentry.message.template` attribute and the values as `sentry.message.parameter.<name>` attributes.
+- The `Sentry\Monolog\LogsHandler` handler replaces PSR-3 placeholders such as `{user}` with the matching values of the record context, so the body of the log changes from the template to the interpolated message. The template is sent as the `sentry.message.template` attribute and the values as `sentry.message.parameter.<name>` attributes.
 
 - The services of the bundle take an instance of `Sentry\SentryBundle\Sentry` instead of `Sentry\State\HubInterface` as constructor argument. This applies to the listeners in the `Sentry\SentryBundle\EventListener` namespace, to `Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension` and to `Sentry\SentryBundle\Command\SentryTestCommand`, where the argument is no longer optional. If you register or decorate one of these classes yourself, pass the `Sentry\SentryBundle\Sentry` service to it. The class is internal, do not rely on it in your own code.
 - The constructor of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware` now requires an instance of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverConnectionFactoryInterface`.
