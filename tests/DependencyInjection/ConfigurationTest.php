@@ -25,7 +25,6 @@ final class ConfigurationTest extends TestCase
             'register_error_listener' => true,
             'register_error_handler' => true,
             'register_monolog_handler' => false,
-            'logger' => null,
             'options' => [
                 'integrations' => [],
                 'prefixes' => array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))),
@@ -626,5 +625,13 @@ final class ConfigurationTest extends TestCase
         yield ['spotlight_url', 'http://localhost:8969'];
         yield ['before_send_metrics', 'App\\Sentry\\BeforeSendMetricsCallback'];
         yield ['max_value_length', 255];
+    }
+
+    public function testTopLevelLoggerOptionIsRejected(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Unrecognized option "logger" under "sentry"');
+
+        $this->processConfiguration(['logger' => 'app.logger']);
     }
 }

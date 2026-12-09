@@ -8,7 +8,6 @@
 
     <sentry:config
         dsn="https://examplePublicKey@o0.ingest.sentry.io/0"
-        logger="app.logger"
     >
         <sentry:options default-integrations="false"
                         sample-rate="1"

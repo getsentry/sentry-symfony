@@ -119,6 +119,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - The options below were removed from the configuration of the bundle, together with their attributes in the XML configuration. A configuration that still contains one of them fails when the container is built, with an `Unrecognized option` error for a removed option. The Flex recipe puts the configuration under `when@prod`, so make sure to build the container of that environment after the upgrade, for example with `php bin/console lint:container --env=prod`.
 
+- Removed the `sentry.logger` option. Use the `sentry.options.logger` option instead.
 - Removed the `sentry.options.context_lines` option. Use the `sentry.options.data_collection.frame_context_lines` option instead.
 - Removed the `sentry.options.enable_logs` and `sentry.options.enable_metrics` options. Logs and metrics are sent whenever their APIs or handlers are used. To stop sending them, return `null` from the `sentry.options.before_send_log` or `sentry.options.before_send_metric` callback.
 - Removed the `sentry.options.enable_tracing` option. Use the `sentry.options.traces_sample_rate` or `sentry.options.traces_sampler` options instead.

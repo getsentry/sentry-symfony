@@ -8,7 +8,6 @@ use Composer\InstalledVersions;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Monolog\Handler\AbstractHandler;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Sentry\ClientInterface;
 use Sentry\DataCollection\DataCollectionOptions;
 use Sentry\DataCollection\HttpMessageType;
@@ -485,10 +484,9 @@ abstract class SentryExtensionTest extends TestCase
 
         $methodCalls = $factory[0]->getMethodCalls();
 
-        $this->assertCount(4, $methodCalls);
+        $this->assertCount(3, $methodCalls);
         $this->assertDefinitionMethodCallAt($methodCalls[0], 'setSdkIdentifier', [SentryBundle::SDK_IDENTIFIER]);
         $this->assertDefinitionMethodCallAt($methodCalls[1], 'setSdkVersion', [SentryBundle::SDK_VERSION]);
-        $this->assertDefinitionMethodCallAt($methodCalls[3], 'setLogger', [new Reference('app.logger')]);
 
         $this->assertSame('setRepresentationSerializer', $methodCalls[2][0]);
         $this->assertInstanceOf(Definition::class, $methodCalls[2][1][0]);
@@ -724,17 +722,22 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame(['foo:bar', 'bar:foo'], $container->getDefinition(TracingConsoleListener::class)->getArgument(1));
     }
 
-    public function testLoggerOptionFallbackToNullLoggerIfNotSet(): void
+    public function testLoggerOptionNullPassesNullToOptions(): void
     {
         $container = $this->createContainerFromFixture('logger_service_not_set');
+        $optionsDefinition = $container->getDefinition('sentry.client.options');
+        $options = $optionsDefinition->getArgument(0);
+
+        $this->assertIsArray($options);
+        $this->assertArrayHasKey('logger', $options);
+        $this->assertNull($options['logger']);
+
         $clientDefinition = $container->findDefinition(ClientInterface::class);
         $factory = $clientDefinition->getFactory();
 
         $this->assertIsArray($factory);
-
-        $methodCalls = $factory[0]->getMethodCalls();
-
-        $this->assertDefinitionMethodCallAt($methodCalls[3], 'setLogger', [new Reference(NullLogger::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE)]);
+        $this->assertInstanceOf(Definition::class, $factory[0]);
+        $this->assertCount(3, $factory[0]->getMethodCalls());
     }
 
     public function testLoginListener(): void

@@ -7,7 +7,6 @@ namespace Sentry\SentryBundle\DependencyInjection;
 use Composer\InstalledVersions;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Monolog\Handler\AbstractHandler;
-use Psr\Log\NullLogger;
 use Sentry\Client;
 use Sentry\ClientBuilder;
 use Sentry\Integration\IntegrationInterface;
@@ -219,16 +218,11 @@ final class SentryExtension extends ConfigurableExtension
             ->setPublic(false)
             ->setArgument(0, new Reference('sentry.client.options'));
 
-        $loggerReference = null === $config['logger']
-            ? new Reference(NullLogger::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE)
-            : new Reference($config['logger']);
-
         $clientBuilderDefinition = (new Definition(ClientBuilder::class))
             ->setArgument(0, new Reference('sentry.client.options'))
             ->addMethodCall('setSdkIdentifier', [SentryBundle::SDK_IDENTIFIER])
             ->addMethodCall('setSdkVersion', [SentryBundle::SDK_VERSION])
-            ->addMethodCall('setRepresentationSerializer', [$representationSerializerDefinition])
-            ->addMethodCall('setLogger', [$loggerReference]);
+            ->addMethodCall('setRepresentationSerializer', [$representationSerializerDefinition]);
 
         $container
             ->setDefinition('sentry.client', new Definition(Client::class))
