@@ -144,7 +144,9 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - The services of the bundle take an instance of `Sentry\SentryBundle\Sentry` instead of `Sentry\State\HubInterface` as constructor argument. This applies to the listeners in the `Sentry\SentryBundle\EventListener` namespace, to `Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension` and to `Sentry\SentryBundle\Command\SentryTestCommand`, where the argument is no longer optional. If you register or decorate one of these classes yourself, pass the `Sentry\SentryBundle\Sentry` service to it. The class is internal, do not rely on it in your own code.
 - The constructor of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware` now requires an instance of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverConnectionFactoryInterface`.
-- The constructor of `Sentry\SentryBundle\Twig\SentryExtension` no longer accepts a hub.
+- The constructor of `Sentry\SentryBundle\Twig\SentryExtension` no longer accepts a hub, and the deprecated `sentry_w3c_trace_meta` Twig function and `Sentry\SentryBundle\Twig\SentryExtension::getW3CTraceMeta()` method were removed.
+- Removed the legacy `Sentry\SentryBundle\EventListener\ConsoleCommandListener` service alias; use `Sentry\SentryBundle\EventListener\ConsoleListener` instead.
+- `Sentry\SentryBundle\Command\SentryTestCommand` and `Sentry\SentryBundle\EventListener\ConsoleListener` are now `final`.
 
 - The [PHP SDK upgrade guide](https://github.com/getsentry/sentry-php/blob/5.x/UPGRADE-5.0.md) has the complete list of the changes to the APIs of the PHP SDK. These are the ones Symfony applications run into most often:
 
