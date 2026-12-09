@@ -205,7 +205,7 @@ final class TracingSubRequestListenerTest extends TestCase
         $this->listener->handleKernelRequestEvent(new RequestEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
         ));
     }
 
@@ -327,7 +327,7 @@ final class TracingSubRequestListenerTest extends TestCase
         $this->listener->handleKernelFinishRequestEvent(new FinishRequestEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+            $this->getMainRequestType()
         ));
     }
 
@@ -372,7 +372,7 @@ final class TracingSubRequestListenerTest extends TestCase
         $this->listener->collectKernelResponseData(new ResponseEvent(
             $this->createMock(HttpKernelInterface::class),
             new Request(),
-            \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST,
+            $this->getMainRequestType(),
             new Response()
         ));
     }
@@ -451,5 +451,14 @@ final class TracingSubRequestListenerTest extends TestCase
         $this->assertInstanceOf(Span::class, $subRequestSpan);
 
         return $subRequestSpan;
+    }
+
+    private function getMainRequestType(): int
+    {
+        return (int) \constant(
+            \defined(HttpKernelInterface::class . '::MAIN_REQUEST')
+                ? HttpKernelInterface::class . '::MAIN_REQUEST'
+                : HttpKernelInterface::class . '::MASTER_REQUEST'
+        );
     }
 }
