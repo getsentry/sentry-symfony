@@ -74,7 +74,7 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                         ->booleanNode('default_integrations')->end()
                         ->arrayNode('prefixes')
-                            ->defaultValue(array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))))
+                            ->info('The prefixes to strip from the file paths of stack frames. If empty or not set, defaults to the project directory followed by the entries of the PHP include path.')
                             ->scalarPrototype()->end()
                         ->end()
                         ->floatNode('sample_rate')

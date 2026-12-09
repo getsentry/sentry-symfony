@@ -28,7 +28,7 @@ final class ConfigurationTest extends TestCase
             'logger' => null,
             'options' => [
                 'integrations' => [],
-                'prefixes' => array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))),
+                'prefixes' => [],
                 'log_flush_threshold' => null,
                 'metric_flush_threshold' => null,
                 'enable_metrics' => true,

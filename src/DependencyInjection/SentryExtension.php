@@ -115,6 +115,10 @@ final class SentryExtension extends ConfigurableExtension
             $options['dsn'] = $config['dsn'];
         }
 
+        if (\is_array($options) && [] === ($options['prefixes'] ?? [])) {
+            $options['prefixes'] = array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: '')));
+        }
+
         if (!$container->hasParameter('kernel.build_dir')) {
             $options['in_app_exclude'] = array_filter($options['in_app_exclude'], static function (string $value): bool {
                 return '%kernel.build_dir%' !== $value;
