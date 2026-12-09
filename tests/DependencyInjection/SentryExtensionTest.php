@@ -579,9 +579,13 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertTrue($container->hasDefinition(ConsoleInputSerializer::class));
 
-        $optionsDefinition = $container->getDefinition('sentry.client.options');
-        $classSerializers = $optionsDefinition->getArgument(0)['class_serializers'];
+        $options = $container->getDefinition('sentry.client.options')->getArgument(0);
 
+        $this->assertIsArray($options);
+
+        $classSerializers = $options['class_serializers'];
+
+        $this->assertIsArray($classSerializers);
         $this->assertArrayHasKey(InputInterface::class, $classSerializers);
         $this->assertEquals(new Reference(ConsoleInputSerializer::class), $classSerializers[InputInterface::class]);
     }
@@ -750,9 +754,11 @@ abstract class SentryExtensionTest extends TestCase
     {
         $container = $this->createContainerFromFixture($fixtureFile);
         $optionsDefinition = $container->getDefinition('sentry.client.options');
+        $options = $optionsDefinition->getArgument(0);
 
         $this->assertSame(Options::class, $optionsDefinition->getClass());
-        $this->assertSame($expectedRelease, $container->resolveEnvPlaceholders($optionsDefinition->getArgument(0)['release'], true));
+        $this->assertIsArray($options);
+        $this->assertSame($expectedRelease, $container->resolveEnvPlaceholders($options['release'], true));
     }
 
     public function releaseOptionDataProvider(): \Generator
