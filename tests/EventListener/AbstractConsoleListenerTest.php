@@ -49,7 +49,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
         $listener = new $listenerClass($this->sentry);
 
         $this->sentry->expects($this->once())
-            ->method('pushScope')
+            ->method('pushIsolationScope')
             ->willReturn($scope);
 
         $listener->handleConsoleCommandEvent($consoleEvent);
@@ -109,7 +109,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
         $listener = new $listenerClass($this->sentry);
 
         $this->sentry->expects($this->once())
-            ->method('pushScope')
+            ->method('pushIsolationScope')
             ->willReturn($scope);
 
         $command = new Command('app:import');
@@ -189,7 +189,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
         $listener = new $listenerClass($this->sentry);
 
         $this->sentry->expects($this->once())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $listener->handleConsoleTerminateEvent(new ConsoleTerminateEvent(new Command(), new ArrayInput([]), new NullOutput(), 0));
     }
@@ -205,7 +205,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
         $listener = new $listenerClass($this->sentry, $captureErrors);
 
         $this->sentry->expects($this->once())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });

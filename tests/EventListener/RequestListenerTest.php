@@ -50,7 +50,7 @@ final class RequestListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->any())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -145,7 +145,7 @@ final class RequestListenerTest extends TestCase
         $scope = new IsolationScope();
 
         $this->sentry->expects($this->any())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });

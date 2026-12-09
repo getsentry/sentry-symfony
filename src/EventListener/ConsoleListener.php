@@ -57,7 +57,7 @@ class ConsoleListener
      */
     public function handleConsoleCommandEvent(ConsoleCommandEvent $event): void
     {
-        $scope = $this->sentry->pushScope();
+        $scope = $this->sentry->pushIsolationScope();
         $command = $event->getCommand();
         $input = $event->getInput();
 
@@ -132,7 +132,7 @@ class ConsoleListener
     {
         Logs::getInstance()->flush();
         Metrics::getInstance()->flush();
-        $this->sentry->popScope();
+        $this->sentry->popIsolationScope();
     }
 
     /**
@@ -142,7 +142,7 @@ class ConsoleListener
      */
     public function handleConsoleErrorEvent(ConsoleErrorEvent $event): void
     {
-        $this->sentry->configureScope(function (IsolationScope $scope) use ($event): void {
+        $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($event): void {
             $scope->setTag('console.command.exit_code', (string) $event->getExitCode());
 
             if ($this->captureErrors) {

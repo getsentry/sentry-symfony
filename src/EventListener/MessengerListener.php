@@ -76,7 +76,7 @@ final class MessengerListener
                 return;
             }
 
-            $this->sentry->withScope(function (IsolationScope $scope) use ($event): void {
+            $this->sentry->withIsolationScope(function (IsolationScope $scope) use ($event): void {
                 $envelope = $event->getEnvelope();
                 $exception = $event->getThrowable();
 
@@ -96,7 +96,7 @@ final class MessengerListener
             // We always want to pop the scope at the end of this method to add the breadcrumbs
             // to any potential event that is produced.
             if ($this->isolateBreadcrumbsByMessage) {
-                $this->sentry->popScope();
+                $this->sentry->popIsolationScope();
             }
 
             $this->finishMessageHandling($shouldFlushClient);
@@ -111,7 +111,7 @@ final class MessengerListener
     public function handleWorkerMessageHandledEvent(WorkerMessageHandledEvent $event): void
     {
         if ($this->isolateBreadcrumbsByMessage) {
-            $this->sentry->popScope();
+            $this->sentry->popIsolationScope();
         }
 
         $this->finishMessageHandling(true);
@@ -132,7 +132,7 @@ final class MessengerListener
         }
 
         if ($this->isolateBreadcrumbsByMessage) {
-            $this->sentry->pushScope();
+            $this->sentry->pushIsolationScope();
         }
     }
 

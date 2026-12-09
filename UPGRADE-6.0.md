@@ -5,7 +5,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - Composer 2 is required. The bundle reads the version of your application through the Composer runtime API, and `jean85/pretty-package-versions` is no longer a dependency of the bundle. If your code relies on that package, require it in your own `composer.json`.
 
-- The PHP SDK no longer has hubs, so the `Sentry\State\HubInterface` service was removed. Use the functions of the SDK instead, which work on the scopes of the current request, command or message:
+- The PHP SDK no longer has hubs, so the `Sentry\State\HubInterface` service was removed. Inject `Sentry\SentryBundle\Sentry` instead (or call the `\Sentry\*` functions directly) — both work on the scopes of the current request, command or message:
 
   ```php
   // Before
@@ -23,21 +23,25 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
   }
 
   // After
+  public function __construct(private \Sentry\SentryBundle\Sentry $sentry)
+  {
+  }
+
   public function __invoke(): void
   {
-      \Sentry\configureScope(static function (\Sentry\State\IsolationScope $scope): void {
+      $this->sentry->configureIsolationScope(static function (\Sentry\State\IsolationScope $scope): void {
           $scope->setTag('feature', 'checkout');
       });
 
-      \Sentry\captureException($exception);
+      $this->sentry->captureException($exception);
   }
   ```
 
   The `Sentry\ClientInterface` service is still available if you need the client.
 
-- `Sentry\State\Scope` is now an abstract class without setters. The callbacks of `\Sentry\configureScope()` receive a `Sentry\State\IsolationScope`, so update their type declarations. The `\Sentry\withScope()` function was removed, use `\Sentry\withIsolationScope()` instead.
+- `Sentry\State\Scope` is now an abstract class without setters. `\Sentry\configureScope()` was renamed to `\Sentry\configureIsolationScope()`, `\Sentry\withScope()` was removed in favor of `\Sentry\withIsolationScope()`, and both pass a `Sentry\State\IsolationScope` to their callback, so update those calls and their type declarations.
 
-- The scope of a request now starts empty. Data that is set with `\Sentry\configureScope()` before the request is handled, for example in `Kernel::boot()`, in the `boot()` method of a bundle or in the front controller, is no longer part of the events of that request. The same applies to the messages of a Messenger worker when the `sentry.messenger.isolate_context_by_message` option is enabled. Set the data that applies to every request or message on the global scope instead:
+- The scope of a request now starts empty. Data that is set with `\Sentry\configureIsolationScope()` before the request is handled, for example in `Kernel::boot()`, in the `boot()` method of a bundle or in the front controller, is no longer part of the events of that request. The same applies to the messages of a Messenger worker when the `sentry.messenger.isolate_context_by_message` option is enabled. Set the data that applies to every request or message on the global scope instead:
 
   ```php
   // Before
@@ -142,7 +146,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 - The span that was active when a log was recorded is sent as the `span_id` of the log instead of the `sentry.trace.parent_span_id` attribute. `sentry.options.before_send_log` callbacks that read the attribute have to use `Log::getSpanId()`, and searches or alerts in Sentry that filter on the attribute have to be changed.
 - The `Sentry\SentryBundle\Monolog\LogsHandler` and `Sentry\Monolog\LogsHandler` handlers replace PSR-3 placeholders such as `{user}` with the matching values of the record context, so the body of the log changes from the template to the interpolated message. The template is sent as the `sentry.message.template` attribute and the values as `sentry.message.parameter.<name>` attributes.
 
-- The services of the bundle take an instance of `Sentry\SentryBundle\Sentry` instead of `Sentry\State\HubInterface` as constructor argument. This applies to the listeners in the `Sentry\SentryBundle\EventListener` namespace, to `Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension` and to `Sentry\SentryBundle\Command\SentryTestCommand`, where the argument is no longer optional. If you register or decorate one of these classes yourself, pass the `Sentry\SentryBundle\Sentry` service to it. The class is internal, do not rely on it in your own code.
+- The services of the bundle take an instance of `Sentry\SentryBundle\Sentry` instead of `Sentry\State\HubInterface` as constructor argument. This applies to the listeners in the `Sentry\SentryBundle\EventListener` namespace, to `Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension` and to `Sentry\SentryBundle\Command\SentryTestCommand`, where the argument is no longer optional. If you register or decorate one of these classes yourself, pass the `Sentry\SentryBundle\Sentry` service to it.
 - The constructor of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware` now requires an instance of `Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverConnectionFactoryInterface`.
 - The constructor of `Sentry\SentryBundle\Twig\SentryExtension` no longer accepts a hub.
 

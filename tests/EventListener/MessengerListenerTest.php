@@ -61,7 +61,7 @@ final class MessengerListenerTest extends TestCase
         $scope = new IsolationScope();
 
         $this->sentry->expects($this->once())
-            ->method('withScope')
+            ->method('withIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -193,7 +193,7 @@ final class MessengerListenerTest extends TestCase
 
         if ($shouldCapture) {
             $this->sentry->expects($this->once())
-                ->method('withScope')
+                ->method('withIsolationScope')
                 ->willReturnCallback(static function (callable $callback): void {
                     $callback(new IsolationScope());
                 });
@@ -213,7 +213,7 @@ final class MessengerListenerTest extends TestCase
                 ->method('flush');
         } else {
             $this->sentry->expects($this->never())
-                ->method('withScope');
+                ->method('withIsolationScope');
 
             $this->sentry->expects($this->never())
                 ->method('captureEvent');
@@ -282,11 +282,11 @@ final class MessengerListenerTest extends TestCase
 
         // Received event should push
         $this->sentry->expects($this->once())
-            ->method('pushScope');
+            ->method('pushIsolationScope');
 
         // Handled event should pop
         $this->sentry->expects($this->once())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $this->sentry->expects($this->once())
             ->method('getClient')
@@ -309,10 +309,10 @@ final class MessengerListenerTest extends TestCase
         }
 
         $this->sentry->expects($this->never())
-            ->method('pushScope');
+            ->method('pushIsolationScope');
 
         $this->sentry->expects($this->never())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $this->sentry->expects($this->once())
             ->method('getClient')
@@ -335,13 +335,13 @@ final class MessengerListenerTest extends TestCase
         }
 
         $this->sentry->expects($this->once())
-            ->method('pushScope');
+            ->method('pushIsolationScope');
 
         $this->sentry->expects($this->once())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $this->sentry->expects($this->once())
-            ->method('withScope')
+            ->method('withIsolationScope')
             ->willReturnCallback(static function (callable $callback): void {
                 $callback(new IsolationScope());
             });

@@ -95,7 +95,7 @@ class MainController
 
     public function failingSubrequest(): Response
     {
-        $this->sentry->configureScope(static function (IsolationScope $scope): void {
+        $this->sentry->configureIsolationScope(static function (IsolationScope $scope): void {
             $scope->setTag('sub_request', 'outer');
         });
 
@@ -141,7 +141,7 @@ class MainController
         $requestTag = (string) $request->query->get('request', 'none');
         $leakTag = $request->query->get('leak');
 
-        $this->sentry->configureScope(static function (IsolationScope $scope) use ($requestTag, $leakTag): void {
+        $this->sentry->configureIsolationScope(static function (IsolationScope $scope) use ($requestTag, $leakTag): void {
             $scope->setTag('runtime.request', $requestTag);
 
             if (\is_string($leakTag) && '' !== $leakTag) {
