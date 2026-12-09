@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 5.17.1
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.1.
+
+### Bug fixes
+
+- Fix `options.prefixes` depending on the local PHP `include_path` in `Configuration`, keeping Symfony 8.2's generated `config/schema.json` reproducible across machines and PHP versions. When `prefixes` is omitted or empty, `%kernel.project_dir%` and the `include_path` entries are now applied in `SentryExtension`. [(#1194)](https://github.com/getsentry/sentry-symfony/pull/1194)
+- Fix `tracing.enabled` being resolved at compile time on Symfony 8.2+ when configured via an environment variable, restoring runtime resolution. [(#1170)](https://github.com/getsentry/sentry-symfony/pull/1170)
+
 ## 5.17.0
 
 The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.0.
