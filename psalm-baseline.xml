@@ -13,11 +13,6 @@
       <code><![CDATA[public function __construct(HubInterface $hub, bool $captureErrors = true)]]></code>
     </MethodSignatureMismatch>
   </file>
-  <file src="src/EventListener/KernelEventForwardCompatibilityTrait.php">
-    <UndefinedMethod>
-      <code><![CDATA[isMasterRequest]]></code>
-    </UndefinedMethod>
-  </file>
   <file src="src/Monolog/LogsHandler.php">
     <InvalidParamDefault>
       <code><![CDATA[value-of<MonologLevel::VALUES>|value-of<MonologLevel::NAMES>|MonologLevel|PsrLogLevel::*]]></code>

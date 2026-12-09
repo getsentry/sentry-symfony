@@ -6,6 +6,7 @@ namespace Sentry\SentryBundle\Tests\EventListener;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Sentry\SentryBundle\EventListener\KernelEventForwardCompatibilityTrait;
 use Sentry\SentryBundle\EventListener\SubRequestListener;
 use Sentry\State\HubInterface;
 use Sentry\State\Scope;
@@ -16,6 +17,8 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 class SubRequestListenerTest extends TestCase
 {
+    use KernelEventForwardCompatibilityTrait;
+
     /**
      * @var MockObject&HubInterface
      */
@@ -37,7 +40,7 @@ class SubRequestListenerTest extends TestCase
      */
     public function testHandleKernelRequestEvent(RequestEvent $event): void
     {
-        $this->hub->expects($event->getRequestType() === $this->getMainRequestType() ? $this->never() : $this->once())
+        $this->hub->expects($this->isMainRequest($event) ? $this->never() : $this->once())
             ->method('pushScope')
             ->willReturn(new Scope());
 
@@ -68,7 +71,7 @@ class SubRequestListenerTest extends TestCase
         $this->hub->method('pushScope')
             ->willReturn(new Scope());
 
-        $this->hub->expects($event->getRequestType() === $this->getMainRequestType() ? $this->never() : $this->once())
+        $this->hub->expects($this->isMainRequest($event) ? $this->never() : $this->once())
             ->method('popScope');
 
         $this->listener->handleKernelRequestEvent(new RequestEvent($event->getKernel(), $event->getRequest(), $event->getRequestType()));
