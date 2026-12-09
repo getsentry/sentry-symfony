@@ -50,7 +50,7 @@ final class SubRequestListener
             return;
         }
 
-        $this->sentry->pushScope();
+        $this->sentry->pushIsolationScope();
         $this->requests[$event->getRequest()] = true;
     }
 
@@ -75,6 +75,6 @@ final class SubRequestListener
 
         unset($this->requests[$request]);
 
-        $this->sentry->popScope();
+        $this->sentry->popIsolationScope();
     }
 }

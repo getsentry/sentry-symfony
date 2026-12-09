@@ -41,7 +41,7 @@ class SubRequestListenerTest extends TestCase
     public function testHandleKernelRequestEvent(RequestEvent $event): void
     {
         $this->sentry->expects($this->isMainRequest($event) ? $this->never() : $this->once())
-            ->method('pushScope')
+            ->method('pushIsolationScope')
             ->willReturn(new IsolationScope());
 
         $this->listener->handleKernelRequestEvent($event);
@@ -68,11 +68,11 @@ class SubRequestListenerTest extends TestCase
      */
     public function testHandleKernelFinishRequestEvent($event): void
     {
-        $this->sentry->method('pushScope')
+        $this->sentry->method('pushIsolationScope')
             ->willReturn(new IsolationScope());
 
         $this->sentry->expects($this->isMainRequest($event) ? $this->never() : $this->once())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $this->listener->handleKernelRequestEvent(new RequestEvent($event->getKernel(), $event->getRequest(), $event->getRequestType()));
         $this->listener->handleKernelFinishRequestEvent($event);
@@ -81,7 +81,7 @@ class SubRequestListenerTest extends TestCase
     public function testHandleKernelFinishRequestEventDoesNotPopScopeIfNoneWasPushedForTheSubRequest(): void
     {
         $this->sentry->expects($this->never())
-            ->method('popScope');
+            ->method('popIsolationScope');
 
         $this->listener->handleKernelFinishRequestEvent(new FinishRequestEvent(
             $this->createMock(HttpKernelInterface::class),

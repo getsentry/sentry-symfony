@@ -50,7 +50,7 @@ final class RequestListener
             return;
         }
 
-        $this->sentry->configureScope(static function (IsolationScope $scope) use ($event): void {
+        $this->sentry->configureIsolationScope(static function (IsolationScope $scope) use ($event): void {
             $user = $scope->getUser() ?? new UserDataBag();
 
             if (null === $user->getIpAddress()) {
@@ -83,7 +83,7 @@ final class RequestListener
             return;
         }
 
-        $this->sentry->configureScope(static function (IsolationScope $scope) use ($route): void {
+        $this->sentry->configureIsolationScope(static function (IsolationScope $scope) use ($route): void {
             $scope->setTag('route', $route);
         });
     }

@@ -76,7 +76,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->once())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -122,7 +122,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->once())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -168,7 +168,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->once())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -537,7 +537,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->any())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -586,7 +586,7 @@ final class LoginListenerTest extends TestCase
             ->method('getClient');
 
         $this->sentry->expects($this->never())
-            ->method('configureScope');
+            ->method('configureIsolationScope');
 
         $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
             $this->createMock(AuthenticatorInterface::class),
@@ -614,7 +614,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->never())
-            ->method('configureScope');
+            ->method('configureIsolationScope');
 
         if (version_compare(Kernel::VERSION, '5.4', '<')) {
             $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
@@ -647,7 +647,7 @@ final class LoginListenerTest extends TestCase
             ->method('getClient');
 
         $this->sentry->expects($this->never())
-            ->method('configureScope');
+            ->method('configureIsolationScope');
 
         $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new UnauthenticatedTokenStub()));
     }
@@ -668,7 +668,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->never())
-            ->method('configureScope');
+            ->method('configureIsolationScope');
 
         if (version_compare(Kernel::VERSION, '5.4', '<')) {
             $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new LegacyAuthenticatedTokenStub(new UserWithIdentifierStub())));
@@ -689,7 +689,7 @@ final class LoginListenerTest extends TestCase
             ->willReturn($client);
 
         $this->sentry->expects($this->once())
-            ->method('configureScope')
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });

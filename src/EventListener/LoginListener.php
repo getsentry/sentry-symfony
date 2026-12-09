@@ -65,7 +65,7 @@ final class LoginListener
             // the scope belongs to the runtime context of the request, which ends with it
             $session = $request->getSession();
 
-            $this->sentry->configureScope(function (IsolationScope $scope) use ($session): void {
+            $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($session): void {
                 $scope->addEventProcessor(function (Event $event): Event {
                     try {
                         return $this->addUserToEvent($event);
@@ -181,7 +181,7 @@ final class LoginListener
             return;
         }
 
-        $this->sentry->configureScope(function (IsolationScope $scope) use ($token): void {
+        $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($token): void {
             $user = $scope->getUser() ?? new UserDataBag();
 
             if (null === $user->getId()) {
