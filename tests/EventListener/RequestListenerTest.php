@@ -83,7 +83,7 @@ final class RequestListenerTest extends TestCase
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request(),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             $this->getMockedClientWithOptions(new Options()),
             new UserDataBag(),
@@ -94,7 +94,7 @@ final class RequestListenerTest extends TestCase
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             $this->getMockedClientWithOptions(new Options()),
             new UserDataBag('foo_user'),
@@ -105,7 +105,7 @@ final class RequestListenerTest extends TestCase
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             $this->getMockedClientWithOptions(new Options()),
             new UserDataBag('foo_user', null, '::1'),
@@ -116,7 +116,7 @@ final class RequestListenerTest extends TestCase
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '']),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             $this->getMockedClientWithOptions(new Options()),
             new UserDataBag(),
@@ -127,7 +127,7 @@ final class RequestListenerTest extends TestCase
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             $this->getMockedClientWithOptions(new Options(['data_collection' => ['user_info' => false]])),
             new UserDataBag('foo_user'),
@@ -180,7 +180,7 @@ final class RequestListenerTest extends TestCase
                 static function () {
                 },
                 new Request(),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             [],
         ];
@@ -191,7 +191,7 @@ final class RequestListenerTest extends TestCase
                 static function () {
                 },
                 new Request([], [], ['_route' => 'homepage']),
-                \defined(HttpKernelInterface::class . '::MAIN_REQUEST') ? HttpKernelInterface::MAIN_REQUEST : HttpKernelInterface::MASTER_REQUEST
+                $this->getMainRequestType()
             ),
             [
                 'route' => 'homepage',
@@ -207,5 +207,14 @@ final class RequestListenerTest extends TestCase
             ->willReturn($options);
 
         return $client;
+    }
+
+    private function getMainRequestType(): int
+    {
+        return (int) \constant(
+            \defined(HttpKernelInterface::class . '::MAIN_REQUEST')
+                ? HttpKernelInterface::class . '::MAIN_REQUEST'
+                : HttpKernelInterface::class . '::MASTER_REQUEST'
+        );
     }
 }
