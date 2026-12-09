@@ -582,6 +582,18 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame(\E_ALL & ~(\E_NOTICE | 2048 | \E_DEPRECATED), $options['error_types']);
     }
 
+    public function testPrefixesDefaultToProjectDirAndIncludePathWhenNotConfigured(): void
+    {
+        $container = $this->createContainerFromFixture('error_types');
+        $options = $container->getDefinition('sentry.client.options')->getArgument(0);
+
+        $this->assertIsArray($options);
+        $this->assertSame(
+            array_merge([$container->getParameter('kernel.project_dir')], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))),
+            $options['prefixes']
+        );
+    }
+
     public function testConsoleInputSerializerIsRegisteredAndResolvesAsClassSerializer(): void
     {
         $container = $this->createContainerFromFixture('console_input_serializer');
