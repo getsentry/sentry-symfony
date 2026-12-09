@@ -18,7 +18,6 @@ use Sentry\Tracing\TransactionContext;
 use function Sentry\captureEvent;
 use function Sentry\captureException;
 use function Sentry\captureMessage;
-use function Sentry\configureScope;
 use function Sentry\startTransaction;
 use function Sentry\withIsolationScope;
 
@@ -81,7 +80,7 @@ class Sentry
      */
     public function configureScope(callable $callback): void
     {
-        configureScope($callback);
+        $callback(SentrySdk::getIsolationScope());
     }
 
     public function captureMessage(string $message, ?Severity $level = null, ?EventHint $hint = null): ?EventId
