@@ -6,6 +6,7 @@ namespace Sentry\SentryBundle\Tests\Monolog;
 
 use Monolog\Level as MonologLevel;
 use Monolog\Logger as MonologLogger;
+use Monolog\LogRecord;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel as PsrLogLevel;
 use Sentry\SentryBundle\Monolog\LogsHandler;
@@ -15,40 +16,22 @@ final class LogsHandlerTest extends TestCase
     public function testHandleReturnsFalseBelowThresholdEvenWhenBubbleFalse(): void
     {
         $handler = new LogsHandler(MonologLogger::WARNING, false);
-        $record = [
-            'level' => MonologLogger::DEBUG,
-            'message' => 'msg',
-            'context' => [],
-            'extra' => [],
-        ];
 
-        $this->assertFalse($handler->handle($record));
+        $this->assertFalse($handler->handle($this->createRecord(MonologLogger::DEBUG)));
     }
 
     public function testHandleReturnsFalseAboveThresholdWhenBubbleTrue(): void
     {
         $handler = new LogsHandler(MonologLogger::DEBUG, true);
-        $record = [
-            'level' => MonologLogger::WARNING,
-            'message' => 'msg',
-            'context' => [],
-            'extra' => [],
-        ];
 
-        $this->assertFalse($handler->handle($record));
+        $this->assertFalse($handler->handle($this->createRecord(MonologLogger::WARNING)));
     }
 
     public function testHandleReturnsTrueAboveThresholdWhenBubbleFalse(): void
     {
         $handler = new LogsHandler(MonologLogger::DEBUG, false);
-        $record = [
-            'level' => MonologLogger::WARNING,
-            'message' => 'msg',
-            'context' => [],
-            'extra' => [],
-        ];
 
-        $this->assertTrue($handler->handle($record));
+        $this->assertTrue($handler->handle($this->createRecord(MonologLogger::WARNING)));
     }
 
     /**
@@ -61,14 +44,8 @@ final class LogsHandlerTest extends TestCase
     public function testHandlerAcceptsVariousTypesAsLevel($level): void
     {
         $handler = new LogsHandler($level, false);
-        $record = [
-            'level' => MonologLogger::WARNING,
-            'message' => 'msg',
-            'context' => [],
-            'extra' => [],
-        ];
 
-        $this->assertTrue($handler->handle($record));
+        $this->assertTrue($handler->handle($this->createRecord(MonologLogger::WARNING)));
     }
 
     /**
@@ -89,13 +66,34 @@ final class LogsHandlerTest extends TestCase
     {
         /** @phpstan-ignore-next-line */
         $handler = new LogsHandler(123124213, false);
-        $record = [
+
+        $this->assertFalse($handler->handle($this->createRecord(MonologLogger::DEBUG)));
+        $this->assertTrue($handler->handle($this->createRecord(MonologLogger::WARNING)));
+    }
+
+    /**
+     * Monolog >= 3 passes a {@see LogRecord} to the handlers, older versions pass an array.
+     *
+     * @phpstan-param value-of<MonologLevel::VALUES> $level
+     *
+     * @return array<string, mixed>|LogRecord
+     */
+    private function createRecord(int $level)
+    {
+        $datetime = new \DateTimeImmutable();
+
+        if (class_exists(LogRecord::class)) {
+            return new LogRecord($datetime, 'test', MonologLevel::from($level), 'msg');
+        }
+
+        return [
             'message' => 'msg',
             'context' => [],
+            'level' => $level,
+            'level_name' => MonologLogger::getLevelName($level),
+            'channel' => 'test',
+            'datetime' => $datetime,
             'extra' => [],
         ];
-
-        $this->assertFalse($handler->handle($record + ['level' => MonologLogger::DEBUG]));
-        $this->assertTrue($handler->handle($record + ['level' => MonologLogger::WARNING]));
     }
 }
