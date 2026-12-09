@@ -13,11 +13,6 @@
       <code><![CDATA[public function __construct(HubInterface $hub, bool $captureErrors = true)]]></code>
     </MethodSignatureMismatch>
   </file>
-  <file src="src/EventListener/KernelEventForwardCompatibilityTrait.php">
-    <UndefinedMethod>
-      <code><![CDATA[isMasterRequest]]></code>
-    </UndefinedMethod>
-  </file>
   <file src="src/EventListener/SchedulerListener.php">
     <UndefinedPropertyFetch>
       <code><![CDATA[$context->id]]></code>

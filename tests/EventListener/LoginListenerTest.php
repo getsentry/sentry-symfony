@@ -219,6 +219,7 @@ final class LoginListenerTest extends TestCase
                 if (version_compare(Kernel::VERSION, '5.0.0', '<')) {
                     return new SwitchUserToken(
                         new UserWithIdentifierStub(),
+                        // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $credentials as its second argument)
                         null,
                         // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $providerKey as its third argument)
                         'foo_provider',
