@@ -18,7 +18,6 @@
         <xsd:attribute name="register-error-handler" type="xsd:boolean" />
         <xsd:attribute name="register-monolog-handler" type="xsd:boolean" />
         <xsd:attribute name="dsn" type="xsd:string" />
-        <xsd:attribute name="logger" type="xsd:string" />
     </xsd:complexType>
 
     <xsd:complexType name="options">
