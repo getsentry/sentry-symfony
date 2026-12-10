@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 5.17.2
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.2.
+
+### Bug fixes
+
+- Fix the default `options.prefixes` being computed at compile time in `SentryExtension`, which embedded machine-specific PHP `include_path` entries in the compiled container. The default prefixes are now resolved at runtime so the compiled container stays reproducible across environments. [(#1197)](https://github.com/getsentry/sentry-symfony/pull/1197)
+
 ## 5.17.1
 
 The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.1.
