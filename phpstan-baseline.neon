@@ -31,11 +31,6 @@ parameters:
 			path: src/DependencyInjection/SentryExtension.php
 
 		-
-			message: "#^Cannot access offset 'default_integrations' on mixed\\.$#"
-			count: 1
-			path: src/DependencyInjection/SentryExtension.php
-
-		-
 			message: "#^Cannot access offset 'dsn' on mixed\\.$#"
 			count: 1
 			path: src/DependencyInjection/SentryExtension.php
