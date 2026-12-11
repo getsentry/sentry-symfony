@@ -430,7 +430,10 @@ final class SentryExtension extends ConfigurableExtension
             return new Reference($value);
         }, $integrations);
 
-        $integrations = $this->configureRequestIntegration($integrations, $config['options']['default_integrations'] ?? true);
+        /** @var array<string, mixed> $options */
+        $options = $config['options'];
+
+        $integrations = $this->configureRequestIntegration($integrations, $options['default_integrations'] ?? true);
 
         return $integrations;
     }
