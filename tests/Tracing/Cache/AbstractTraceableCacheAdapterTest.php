@@ -143,6 +143,7 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
             ->with('foo', $callback, 1.0, $metadata)
             ->willReturn('bar');
 
+        /** @var TDecoratedCacheAdapter $decoratedAdapter */
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
         $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
@@ -186,6 +187,7 @@ abstract class AbstractTraceableCacheAdapterTest extends TestCase
             ->with('foo')
             ->willReturn(true);
 
+        /** @var TDecoratedCacheAdapter $decoratedAdapter */
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
         $this->assertInstanceOf(BaseCacheInterface::class, $adapter);
