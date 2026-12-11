@@ -223,6 +223,7 @@ final class LoginListenerTest extends TestCase
                         null,
                         // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $providerKey as its third argument)
                         'foo_provider',
+                        // @phpstan-ignore argument.type (Symfony < 5.0 SwitchUserToken takes $roles as its fourth argument)
                         ['ROLE_USER'],
                         // @phpstan-ignore-next-line
                         new LegacyAuthenticatedTokenStub(new UserWithIdentifierStub('bar_user'))
