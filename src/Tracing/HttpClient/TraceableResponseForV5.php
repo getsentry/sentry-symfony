@@ -26,6 +26,10 @@ final class TraceableResponseForV5 extends AbstractTraceableResponse implements 
      */
     public function toStream(bool $throw = true)
     {
+        if (!$this->response instanceof StreamableInterface) {
+            throw new \BadMethodCallException(\sprintf('The %s::toStream() method is not supported because the decorated response does not implement the "%s" interface.', self::class, StreamableInterface::class));
+        }
+
         $stream = $this->response->toStream($throw);
         $this->streamed = true;
 
