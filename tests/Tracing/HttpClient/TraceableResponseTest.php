@@ -466,6 +466,20 @@ final class TraceableResponseTest extends TestCase
         $this->assertSame('foobar', stream_get_contents($response->toStream()));
     }
 
+    public function testToStreamThrowsIfTheWrappedResponseIsNotStreamable(): void
+    {
+        $response = new TraceableResponse($this->client, $this->createMock(ResponseInterface::class), null);
+
+        if (!method_exists($response, 'toStream')) {
+            $this->markTestSkipped('The TraceableResponse::toStream() method is not supported');
+        }
+
+        $this->expectException(\BadMethodCallException::class);
+        $this->expectExceptionMessage(\sprintf('The %s::toStream() method is not supported because the decorated response does not implement the "Symfony\\Component\\HttpClient\\Response\\StreamableInterface" interface.', \get_class($response)));
+
+        $response->toStream();
+    }
+
     public function testDestructorDestructsTheWrappedResponse(): void
     {
         $wrappedResponse = $this->createDestructCountingResponse();
