@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tests\End2End\App\Scheduler;
 
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\Messenger\Message\RedispatchMessage;
 use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Scheduler\RecurringMessage;
@@ -48,6 +49,10 @@ class ScheduleProvider implements ScheduleProviderInterface
         // Symfony 8.2+ keeps callbacks on the schedule instead of the shared dispatcher.
         $schedule = method_exists(Schedule::class, 'getEventDispatcher') ? new Schedule() : new Schedule($this->dispatcher);
         $schedule->stateful($state);
+
+        if ('command' === $this->name) {
+            return $schedule->add(RecurringMessage::cron('* * * * *', new RunCommandMessage('main-command private-id --api-key=secret')));
+        }
 
         if ('unknown_transport' === $this->name) {
             return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'unknown')));

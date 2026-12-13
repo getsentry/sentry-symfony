@@ -739,7 +739,14 @@ final class SchedulerListener implements ResetInterface
     {
         $message = self::unwrap($message);
 
-        if ($message instanceof RunCommandMessage || $message instanceof ServiceCallMessage) {
+        if ($message instanceof RunCommandMessage) {
+            // Arguments and options can contain secrets. Only accept a command name
+            // in the first position, so a leading option's value can't become the slug.
+            // For `"app:send-report" 42 --api-key=secret`, group 2 captures `app:send-report`.
+            return preg_match('/^\s*(["\']?)(\w[\w:.-]*)\1(?:\s|$)/', (string) $message, $matches) ? $matches[2] : null;
+        }
+
+        if ($message instanceof ServiceCallMessage) {
             return (string) $message;
         }
 
