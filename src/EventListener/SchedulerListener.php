@@ -179,13 +179,9 @@ final class SchedulerListener implements ResetInterface
             return;
         }
 
-        $monitorConfig = self::createMonitorConfig($schedule, $context);
+        $monitorConfig = $this->createMonitorConfig($schedule, $context, $slug);
 
         if (null === $monitorConfig) {
-            if ($this->shouldLog('unsupported|' . $slug)) {
-                $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.', $slug));
-            }
-
             return;
         }
 
@@ -288,7 +284,7 @@ final class SchedulerListener implements ResetInterface
      * Returns null for triggers that Sentry can't express or would read
      * differently, so that their messages aren't monitored.
      */
-    private static function createMonitorConfig(Schedule $schedule, MessageContext $context): ?MonitorConfig
+    private function createMonitorConfig(Schedule $schedule, MessageContext $context, string $slug): ?MonitorConfig
     {
         $trigger = null;
         $jitterSeconds = 0;
@@ -304,6 +300,8 @@ final class SchedulerListener implements ResetInterface
             foreach ($trigger->decorators() as $decorator) {
                 // Other decorators, such as ExcludeTimeTrigger, skip runs that Sentry would expect
                 if (!$decorator instanceof JitterTrigger || !preg_match('/ with 0-(\d+) second jitter$/', (string) $decorator, $matches)) {
+                    $this->logSkippedSchedule($slug, 'Sentry doesn\'t support this trigger decorator.');
+
                     return null;
                 }
 
@@ -315,11 +313,26 @@ final class SchedulerListener implements ResetInterface
         }
 
         if ($trigger instanceof CronExpressionTrigger) {
+            if (!self::isCronExpressionVersionSupported()) {
+                $this->logSkippedSchedule($slug, 'Sentry requires dragonmantank/cron-expression 3.3.0 or later to monitor cron expressions.');
+
+                return null;
+            }
+
             $crontab = self::toCrontab((string) $trigger);
-            $nextRun = null !== $crontab ? $trigger->getNextRunDate($context->triggeredAt) : null;
+
+            if (null === $crontab) {
+                $this->logSkippedSchedule($slug, 'Sentry can\'t reliably match their cron expression.');
+
+                return null;
+            }
+
+            $nextRun = $trigger->getNextRunDate($context->triggeredAt);
             $timezone = null !== $nextRun ? self::toTimezone($nextRun) : null;
 
-            if (null === $crontab || null === $timezone) {
+            if (null === $timezone) {
+                $this->logSkippedSchedule($slug, 'Sentry can\'t determine a supported timezone for their cron expression.');
+
                 return null;
             }
 
@@ -335,17 +348,27 @@ final class SchedulerListener implements ResetInterface
                 // Without a start, the trigger starts on its first run, which a worker that only consumes the message never makes
                 $from = self::getProperty($trigger, 'from') ?? (0 === $jitterSeconds ? $context->triggeredAt : null);
 
-                return $from instanceof \DateTimeImmutable ? self::createCalendarMonitorConfig($interval, $from, $context->triggeredAt, $jitterSeconds) : null;
+                $config = $from instanceof \DateTimeImmutable ? self::createCalendarMonitorConfig($interval, $from, $context->triggeredAt, $jitterSeconds) : null;
+
+                if (null === $config) {
+                    $this->logSkippedSchedule($slug, 'Sentry can\'t express their calendar interval.');
+                }
+
+                return $config;
             }
 
             // Without the property, a calendar interval would look like a fixed one
-            if (!property_exists(PeriodicalTrigger::class, 'interval')) {
+            $seconds = property_exists(PeriodicalTrigger::class, 'interval') ? self::getFixedIntervalSeconds($trigger, $context->triggeredAt) : null;
+
+            if (null === $seconds) {
+                $this->logSkippedSchedule($slug, 'Sentry can\'t determine their interval.');
+
                 return null;
             }
 
-            $seconds = self::getFixedIntervalSeconds($trigger, $context->triggeredAt);
+            if ($seconds < 60 || 0.0 !== fmod($seconds, 60)) {
+                $this->logSkippedSchedule($slug, 'Sentry requires fixed intervals of one or more whole minutes.');
 
-            if (null === $seconds || $seconds < 60 || 0.0 !== fmod($seconds, 60)) {
                 return null;
             }
 
@@ -359,6 +382,8 @@ final class SchedulerListener implements ResetInterface
 
             return new MonitorConfig(MonitorSchedule::interval($minutes, MonitorScheduleUnit::minute()));
         }
+
+        $this->logSkippedSchedule($slug, 'Sentry can\'t express their schedule.');
 
         return null;
     }
@@ -537,10 +562,6 @@ final class SchedulerListener implements ResetInterface
 
     private static function toCrontab(string $expression): ?string
     {
-        if (!self::isCronExpressionSupported()) {
-            return null;
-        }
-
         // cron-expression reads "?" as "*"
         $fields = preg_split('/\s+/', trim(str_replace('?', '*', $expression)));
 
@@ -572,7 +593,7 @@ final class SchedulerListener implements ResetInterface
     /**
      * Whether cron-expression is 3.3.0 or later, since older releases read more expressions, such as ones with "?", differently from cronsim.
      */
-    private static function isCronExpressionSupported(): bool
+    private static function isCronExpressionVersionSupported(): bool
     {
         if (!class_exists(InstalledVersions::class) || !InstalledVersions::isInstalled('dragonmantank/cron-expression')) {
             return false;
@@ -706,9 +727,7 @@ final class SchedulerListener implements ResetInterface
             $isCurrent = $recurringMessage->getId() === $context->id;
 
             if ($isCurrent && self::hasEndDate($recurringMessage->getTrigger())) {
-                if ($this->shouldLog('bounded|' . $slug)) {
-                    $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry would expect check-ins after the schedule ends.', $slug));
-                }
+                $this->logSkippedSchedule($slug, 'Sentry would expect check-ins after the schedule ends.');
 
                 return null;
             }
@@ -903,6 +922,13 @@ final class SchedulerListener implements ResetInterface
     {
         if ($this->shouldLog($key)) {
             $this->getLogger()->warning($message, $context);
+        }
+    }
+
+    private function logSkippedSchedule(string $slug, string $reason): void
+    {
+        if ($this->shouldLog($reason . '|' . $slug)) {
+            $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because %s', $slug, $reason));
         }
     }
 

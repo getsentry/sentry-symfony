@@ -660,6 +660,10 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testTimezone(string $timezone, ?string $expectedTimezone): void
     {
+        if (null === $expectedTimezone) {
+            $this->logger->expects($this->once())->method('debug')->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t determine a supported timezone for their cron expression.');
+        }
+
         $this->runPreRunEvents(RecurringMessage::cron('0 3 * * *', new SendDailyReportMessage(), $timezone));
 
         $this->assertCount(null === $expectedTimezone ? 0 : 1, $this->checkIns);
@@ -700,6 +704,7 @@ final class SchedulerListenerTest extends TestCase
     public function testCronThatSentryReadsDifferentlyIsNotMonitored(string $expression): void
     {
         $this->logger->expects($this->never())->method('warning');
+        $this->logger->expects($this->once())->method('debug')->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t reliably match their cron expression.');
 
         try {
             $trigger = CronExpressionTrigger::fromSpec($expression);
@@ -766,7 +771,7 @@ final class SchedulerListenerTest extends TestCase
             $this->markTestSkipped('This test requires dragonmantank/cron-expression older than 3.3.0.');
         }
 
-        $this->logger->expects($this->once())->method('debug')->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.');
+        $this->logger->expects($this->once())->method('debug')->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry requires dragonmantank/cron-expression 3.3.0 or later to monitor cron expressions.');
         $recurringMessage = RecurringMessage::cron('0 * * * *', new SendDailyReportMessage());
         $this->schedule->add($recurringMessage);
         $context = $this->createContext($recurringMessage);
@@ -792,6 +797,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testSchedule(callable $createTrigger, ?array $expectedSchedule): void
     {
+        $this->logger->expects(null === $expectedSchedule ? $this->once() : $this->never())->method('debug');
         $this->runPreRunEvents(RecurringMessage::trigger($createTrigger(), new SendDailyReportMessage()));
 
         $this->assertCount(null === $expectedSchedule ? 0 : 1, $this->checkIns);
@@ -863,12 +869,44 @@ final class SchedulerListenerTest extends TestCase
     }
 
     /**
+     * @dataProvider skippedScheduleDataProvider
+     */
+    public function testSkippedScheduleLogsItsReason(callable $createTrigger, string $expectedReason): void
+    {
+        $this->logger->expects($this->once())->method('debug')->with(\sprintf('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because %s', $expectedReason));
+
+        $this->runPreRunEvents(RecurringMessage::trigger($createTrigger(), new SendDailyReportMessage()));
+
+        $this->assertSame([], $this->checkIns);
+    }
+
+    /**
+     * @return iterable<string, array{callable(): TriggerInterface, string}>
+     */
+    public function skippedScheduleDataProvider(): iterable
+    {
+        yield 'unsupported decorator' => [static function () {
+            return new ExcludeTimeTrigger(new PeriodicalTrigger('1 hour'), new \DateTimeImmutable('2026-06-01'), new \DateTimeImmutable('2026-06-02'));
+        }, 'Sentry doesn\'t support this trigger decorator.'];
+        yield 'sub-minute interval' => [static function () { return new PeriodicalTrigger(30); }, 'Sentry requires fixed intervals of one or more whole minutes.'];
+        yield 'callback' => [static function () {
+            return new CallbackTrigger(static function (\DateTimeImmutable $run): \DateTimeImmutable {
+                return $run->modify('+1 hour');
+            }, 'hourly');
+        }, 'Sentry can\'t express their schedule.'];
+    }
+
+    /**
      * @dataProvider calendarIntervalDataProvider
      *
      * @param array<string, mixed>|null $expectedSchedule
      */
     public function testCalendarInterval(string $interval, string $from, ?array $expectedSchedule, ?string $expectedTimezone = null): void
     {
+        if (null === $expectedSchedule) {
+            $this->logger->expects($this->once())->method('debug')->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t express their calendar interval.');
+        }
+
         $trigger = new PeriodicalTrigger($interval, new \DateTimeImmutable($from));
         $this->runPreRunEvents(RecurringMessage::trigger($trigger, new SendDailyReportMessage()));
 
@@ -971,7 +1009,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertEqualsCanonicalizing([
             'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry would expect check-ins after the schedule ends.',
             'Not monitoring the scheduled messages with the slug "default-app-other" because Sentry would expect check-ins after the schedule ends.',
-            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.',
+            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry requires fixed intervals of one or more whole minutes.',
         ], $messages);
     }
 
