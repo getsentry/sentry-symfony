@@ -96,11 +96,11 @@ final class SchedulerListener implements ResetInterface
     private $schedules;
 
     /**
-     * Workers check every run, so each warning is logged once per process.
+     * Workers check every run, so remember which messages have been logged across service resets.
      *
      * @var array<string, true>
      */
-    private $loggedWarnings = [];
+    private $loggedMessages = [];
 
     /**
      * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
@@ -182,7 +182,9 @@ final class SchedulerListener implements ResetInterface
         $monitorConfig = self::createMonitorConfig($schedule, $context);
 
         if (null === $monitorConfig) {
-            $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.', $slug));
+            if ($this->shouldLog('unsupported|' . $slug)) {
+                $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.', $slug));
+            }
 
             return;
         }
@@ -703,13 +705,15 @@ final class SchedulerListener implements ResetInterface
             $provider = $recurringMessage->getProvider();
             $isCurrent = $recurringMessage->getId() === $context->id;
 
-            if ($isCurrent) {
-                if (self::hasEndDate($recurringMessage->getTrigger())) {
+            if ($isCurrent && self::hasEndDate($recurringMessage->getTrigger())) {
+                if ($this->shouldLog('bounded|' . $slug)) {
                     $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry would expect check-ins after the schedule ends.', $slug));
-
-                    return null;
                 }
 
+                return null;
+            }
+
+            if ($isCurrent) {
                 $isInSchedule = true;
                 $isStatic = $provider instanceof StaticMessageProvider;
             }
@@ -897,12 +901,25 @@ final class SchedulerListener implements ResetInterface
      */
     private function warnOnce(string $key, string $message, array $context = []): void
     {
-        if (isset($this->loggedWarnings[$key])) {
-            return;
+        if ($this->shouldLog($key)) {
+            $this->getLogger()->warning($message, $context);
+        }
+    }
+
+    private function shouldLog(string $key): bool
+    {
+        // A binary MD5 digest takes 16 bytes. Keep shorter keys as they are.
+        if (\strlen($key) >= 16) {
+            $key = md5($key, true);
         }
 
-        $this->loggedWarnings[$key] = true;
-        $this->getLogger()->warning($message, $context);
+        if (isset($this->loggedMessages[$key])) {
+            return false;
+        }
+
+        $this->loggedMessages[$key] = true;
+
+        return true;
     }
 
     private function getLogger(): LoggerInterface

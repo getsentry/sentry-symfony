@@ -947,12 +947,37 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame('Europe/Paris', $monitorConfig->getTimezone());
     }
 
+    public function testSkippedSchedulesAreLoggedOncePerSlugAndReasonAcrossResets(): void
+    {
+        $listener = new SchedulerListener($this->hub);
+        $this->setListener($listener);
+        $messages = [];
+        $this->logger->method('debug')->willReturnCallback(static function (string $message) use (&$messages): void {
+            $messages[] = $message;
+        });
+
+        $this->schedule->add(
+            RecurringMessage::every('5 minutes', new SendDailyReportMessage(), '2026-01-01 00:00 UTC', '2026-01-01 00:20 UTC'),
+            RecurringMessage::every('5 minutes', new RunCommandMessage('app:other'), '2026-01-01 00:00 UTC', '2026-01-01 00:20 UTC'),
+            RecurringMessage::every(90, new SendDailyReportMessage())
+        );
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+            $listener->reset();
+        }
+
+        $this->assertSame([], $this->checkIns);
+        $this->assertEqualsCanonicalizing([
+            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry would expect check-ins after the schedule ends.',
+            'Not monitoring the scheduled messages with the slug "default-app-other" because Sentry would expect check-ins after the schedule ends.',
+            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.',
+        ], $messages);
+    }
+
     public function testOnlyTheOpenEndedMessageIsMonitoredWhenSlugsMatch(): void
     {
         $this->logger->expects($this->never())->method('warning');
-        $this->logger->expects($this->once())
-            ->method('debug')
-            ->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry would expect check-ins after the schedule ends.');
 
         $this->runPreRunEvents(RecurringMessage::every('5 minutes', new SendDailyReportMessage(), null, '2026-02-01 UTC'));
         $this->runPreRunEvents(RecurringMessage::every('1 hour', new SendDailyReportMessage()));
