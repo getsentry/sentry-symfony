@@ -13,6 +13,7 @@ use Sentry\ClientInterface;
 use Sentry\MonitorConfig;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
+use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\SendDailyReportMessage;
 use Sentry\State\HubInterface;
 use Symfony\Component\Clock\MockClock;
@@ -29,6 +30,7 @@ use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Stamp\SentToFailureTransportStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Messenger\Transport\Sender\SendersLocator;
+use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Messenger\Transport\Sync\SyncTransport;
 use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
@@ -451,8 +453,99 @@ final class SchedulerListenerTest extends TestCase
         yield 'service call' => ['default', static function () { return new ServiceCallMessage('app.report_sender', 'send'); }, 'default-app-report_sender-send'];
         yield 'service call with __invoke' => ['default', static function () { return new ServiceCallMessage('App\Report\Sender'); }, 'default-app-report-sender'];
         yield 'message in an envelope' => ['default', static function () { return new Envelope(new SendDailyReportMessage()); }, 'default-send-daily-report-message'];
+        yield 'explicit slug replaces the schedule and message name' => ['reports', static function () { return new Envelope(new SendDailyReportMessage(), [new SentryMonitorStamp('daily_reports')]); }, 'daily_reports'];
         yield 'named schedule' => ['reports', static function () { return new SendDailyReportMessage(); }, 'reports-send-daily-report-message'];
         yield 'long slug' => ['default', static function () { return new RunCommandMessage('app:a-very-long-command-name-with-many-options-and-more --api-key=secret'); }, 'default-app-a-very-long-command-name-with-fafdd943'];
+    }
+
+    public function testCustomSlugsDistinguishRunsOfTheSameCommand(): void
+    {
+        $this->logger->expects($this->never())->method('warning');
+        $this->schedule->add(
+            RecurringMessage::cron('0 * * * *', new Envelope(new RunCommandMessage('app:send-report first'), [new SentryMonitorStamp('sales-report')])),
+            RecurringMessage::cron('0 0 * * *', new Envelope(new RunCommandMessage('app:send-report second'), [new SentryMonitorStamp('stock-report')]))
+        );
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+        }
+
+        $this->assertEqualsCanonicalizing(['sales-report', 'sales-report', 'stock-report', 'stock-report'], array_column($this->checkIns, 'slug'));
+    }
+
+    public function testCustomSlugSurvivesSerializationAndFailure(): void
+    {
+        $slug = str_repeat('a', 50);
+        $this->schedule->add(RecurringMessage::cron('0 * * * *', new Envelope(new SendDailyReportMessage(), [new SentryMonitorStamp($slug)])));
+        $serializer = new PhpSerializer();
+        $envelope = $serializer->decode($serializer->encode($this->getScheduledEnvelope()));
+
+        $this->consume($envelope, new \RuntimeException(), 'async');
+
+        $this->assertSame([$slug, $slug], array_column($this->checkIns, 'slug'));
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::error()], array_column($this->checkIns, 'status'));
+    }
+
+    public function testCustomSlugDoesNotEnableMonitoringAfterAnEndDateIsSet(): void
+    {
+        $envelope = new Envelope(new SendDailyReportMessage(), [new SentryMonitorStamp('daily-report')]);
+        $this->runPreRunEvents(RecurringMessage::every('5 minutes', $envelope, null, '2026-02-01 UTC'));
+
+        $this->assertSame([], $this->checkIns);
+    }
+
+    /**
+     * @dataProvider customMonitorSlugDataProvider
+     */
+    public function testCustomMonitorSlugIsNormalized(string $slug, string $expectedSlug): void
+    {
+        // @phpstan-ignore argument.type (Exercise the runtime fallback for malformed slugs.)
+        $stamp = new SentryMonitorStamp($slug);
+        $this->schedule->add(RecurringMessage::every('1 hour', new Envelope(new SendDailyReportMessage(), [$stamp]), '2026-01-01 00:00 UTC'));
+
+        $this->assertTrue($this->consume($this->getScheduledEnvelope()));
+        $this->assertSame([$expectedSlug, $expectedSlug], array_column($this->checkIns, 'slug'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public function customMonitorSlugDataProvider(): iterable
+    {
+        $default = 'default-send-daily-report-message';
+
+        yield 'empty' => ['', $default];
+        yield 'only separators' => ['__---__', $default];
+        yield 'numeric' => ['123', $default];
+        yield 'command arguments' => ['report --token=secret', $default];
+        yield 'command option with separate value' => ['report --token secret', $default];
+        yield 'mixed case and punctuation' => ['  Daily...Report! ', 'daily-report'];
+        yield 'mixed separators' => ['  --daily__--report--  ', 'daily_report'];
+        yield 'repeated separators' => ['--bookkeeper___22---reports_', 'bookkeeper_22-reports'];
+        yield 'normalize before truncating' => [str_repeat('-', 60) . 'daily' . str_repeat('-', 60) . 'report', 'daily-report'];
+        yield 'too long' => [str_repeat('a', 50) . 'b', str_repeat('a', 50)];
+        yield 'cut at a separator' => [str_repeat('a', 49) . '-b', str_repeat('a', 49)];
+        yield 'numeric after truncation' => [str_repeat('1', 50) . 'a', $default];
+    }
+
+    public function testTruncatedSlugsDoNotPreventEitherJobFromRunning(): void
+    {
+        $prefix = str_repeat('a', 50);
+        $this->logger->expects($this->once())->method('warning')->with($this->stringContains($prefix));
+
+        foreach (['-sales', '-stock'] as $suffix) {
+            $envelope = new Envelope(new SendDailyReportMessage(), [new SentryMonitorStamp($prefix . $suffix)]);
+            $this->schedule->add(RecurringMessage::every('1 hour', $envelope, '2026-01-01 00:00 UTC'));
+        }
+
+        $envelopes = $this->getScheduledEnvelopes();
+        $this->assertCount(2, $envelopes);
+
+        foreach ($envelopes as $envelope) {
+            $this->assertTrue($this->consume($envelope));
+        }
+
+        $this->assertSame([], $this->checkIns);
     }
 
     /**
@@ -463,7 +556,7 @@ final class SchedulerListenerTest extends TestCase
         $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
         $this->logger->expects($this->once())
             ->method('warning')
-            ->with(\sprintf('Not monitoring the scheduled messages with the slug "%s" because more than one recurring message uses it. Use a separate message class or schedule for each one.', $sharedSlug));
+            ->with(\sprintf('Not monitoring the scheduled messages with the slug "%s" because more than one recurring message uses it. Use SentryMonitorStamp to give each message a distinct slug.', $sharedSlug));
 
         $this->schedule->add(
             RecurringMessage::cron('0 * * * *', $createFirst()),
@@ -485,11 +578,14 @@ final class SchedulerListenerTest extends TestCase
     public function sharedSlugDataProvider(): iterable
     {
         $report = static function (): object { return new SendDailyReportMessage(); };
+        $custom = static function (): object { return new Envelope(new RunCommandMessage('app:custom'), [new SentryMonitorStamp('default-send-daily-report-message')]); };
         $command = static function (string $command): callable {
             return static function () use ($command): object { return new RunCommandMessage($command); };
         };
 
         yield 'message class' => [$report, $report, 'default-send-daily-report-message'];
+        yield 'explicit and generated slug' => [$custom, $report, 'default-send-daily-report-message'];
+        yield 'two explicit slugs' => [$custom, $custom, 'default-send-daily-report-message'];
         yield 'command' => [$command('app:send-report'), $command('app:send-report'), 'default-app-send-report'];
         yield 'command with different arguments' => [$command('app:send-report first'), $command('app:send-report second'), 'default-app-send-report'];
         yield 'redispatched message' => [static function (): object { return new RedispatchMessage(new SendDailyReportMessage(), 'async'); }, $report, 'default-send-daily-report-message'];
@@ -621,6 +717,22 @@ final class SchedulerListenerTest extends TestCase
         }
 
         $this->assertSame(['default-app-send-report', 'default-app-send-report'], array_column($this->checkIns, 'slug'));
+    }
+
+    public function testCustomSlugsRespectExclusions(): void
+    {
+        $this->setListener(new SchedulerListener($this->hub, null, ['sales-report', 'app:excluded', SendDailyReportMessage::class]));
+        $this->schedule->add(
+            RecurringMessage::cron('0 * * * *', new Envelope(new RunCommandMessage('app:send-report'), [new SentryMonitorStamp('sales--report')])),
+            RecurringMessage::cron('0 * * * *', new Envelope(new RunCommandMessage('app:excluded --force'), [new SentryMonitorStamp('other-report')])),
+            RecurringMessage::cron('0 * * * *', new Envelope(new SendDailyReportMessage(), [new SentryMonitorStamp('daily-report')]))
+        );
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+        }
+
+        $this->assertSame([], $this->checkIns);
     }
 
     public function testScheduleOfMessageThatCrossedATransport(): void
@@ -1066,7 +1178,7 @@ final class SchedulerListenerTest extends TestCase
     {
         $this->logger->expects($this->once())
             ->method('warning')
-            ->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because more than one recurring message uses it. Use a separate message class or schedule for each one.');
+            ->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because more than one recurring message uses it. Use SentryMonitorStamp to give each message a distinct slug.');
 
         $this->schedule->add(
             RecurringMessage::cron('0 0 * * *', new SendDailyReportMessage()),
