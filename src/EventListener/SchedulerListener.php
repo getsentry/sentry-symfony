@@ -801,13 +801,21 @@ final class SchedulerListener implements ResetInterface
 
     private function isExcluded(string $slug, object $message): bool
     {
+        if ([] === $this->excludedMessages) {
+            return false;
+        }
+
         $message = self::unwrap($message);
         $names = [$slug];
 
         // Their class would match every command or service call
         if ($message instanceof RunCommandMessage) {
             $names[] = (string) $message;
-            $names[] = explode(' ', trim((string) $message))[0];
+            $commandName = self::getMessageName($message);
+
+            if (null !== $commandName) {
+                $names[] = $commandName;
+            }
         } elseif ($message instanceof ServiceCallMessage) {
             $names[] = (string) $message;
         } else {

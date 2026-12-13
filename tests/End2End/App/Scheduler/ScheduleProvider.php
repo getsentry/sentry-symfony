@@ -77,6 +77,10 @@ class ScheduleProvider implements ScheduleProviderInterface
                 self::$callbacks[] = 'onFailure';
             });
 
+        if ('excluded_command' === $this->name) {
+            return $schedule->add(RecurringMessage::cron('* * * * *', new RunCommandMessage("'help'\tlist")));
+        }
+
         if ('redispatch' === $this->name) {
             return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'async')));
         }

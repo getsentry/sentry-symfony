@@ -73,6 +73,14 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame(['command-main-command', 'command-main-command'], array_column($checkIns, 'slug'));
     }
 
+    public function testQuotedCommandExcludedByNamePatternRunsWithoutCheckIns(): void
+    {
+        $this->consume(1, 'scheduler_excluded_command');
+
+        $this->assertSame(['before', 'after'], ScheduleProvider::$callbacks);
+        $this->assertSame([], $this->getCheckIns());
+    }
+
     public function testMonitoringDoesNotDuplicateScheduleCallbacks(): void
     {
         $this->consume(2, 'scheduler_default');
