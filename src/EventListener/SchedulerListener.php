@@ -33,6 +33,7 @@ use Symfony\Component\Scheduler\Trigger\CronExpressionTrigger;
 use Symfony\Component\Scheduler\Trigger\JitterTrigger;
 use Symfony\Component\Scheduler\Trigger\PeriodicalTrigger;
 use Symfony\Component\Scheduler\Trigger\StaticMessageProvider;
+use Symfony\Component\Scheduler\Trigger\TriggerInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -95,11 +96,11 @@ final class SchedulerListener implements ResetInterface
     private $schedules;
 
     /**
-     * Workers check every run, so each warning is logged once per process.
+     * Workers check every run, so remember which messages have been logged across service resets.
      *
      * @var array<string, true>
      */
-    private $loggedWarnings = [];
+    private $loggedMessages = [];
 
     /**
      * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
@@ -181,7 +182,9 @@ final class SchedulerListener implements ResetInterface
         $monitorConfig = self::createMonitorConfig($schedule, $context);
 
         if (null === $monitorConfig) {
-            $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.', $slug));
+            if ($this->shouldLog('unsupported|' . $slug)) {
+                $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.', $slug));
+            }
 
             return;
         }
@@ -486,6 +489,22 @@ final class SchedulerListener implements ResetInterface
         return $months > 0 ? [$months, 'month'] : [$interval->d, 'day'];
     }
 
+    private static function hasEndDate(TriggerInterface $trigger): bool
+    {
+        if ($trigger instanceof AbstractDecoratedTrigger) {
+            $trigger = $trigger->inner();
+        }
+
+        if (!$trigger instanceof PeriodicalTrigger) {
+            return false;
+        }
+
+        // Symfony uses midnight on January 1, 3000 when no "until" date is supplied.
+        $until = self::getProperty($trigger, 'until');
+
+        return $until instanceof \DateTimeImmutable && $until != new \DateTimeImmutable('3000-01-01', $until->getTimezone());
+    }
+
     /**
      * Measures the time between two runs on a copy, since getting a run date sets the start of a trigger that has none.
      */
@@ -503,7 +522,7 @@ final class SchedulerListener implements ResetInterface
     }
 
     /**
-     * PeriodicalTrigger has no getters for calendar intervals, so they're read from its properties.
+     * PeriodicalTrigger has no getters for the calendar interval or the individual start and end dates.
      *
      * @return mixed
      */
@@ -684,8 +703,17 @@ final class SchedulerListener implements ResetInterface
 
         foreach ($schedule->getRecurringMessages() as $recurringMessage) {
             $provider = $recurringMessage->getProvider();
+            $isCurrent = $recurringMessage->getId() === $context->id;
 
-            if ($recurringMessage->getId() === $context->id) {
+            if ($isCurrent && self::hasEndDate($recurringMessage->getTrigger())) {
+                if ($this->shouldLog('bounded|' . $slug)) {
+                    $this->getLogger()->debug(\sprintf('Not monitoring the scheduled messages with the slug "%s" because Sentry would expect check-ins after the schedule ends.', $slug));
+                }
+
+                return null;
+            }
+
+            if ($isCurrent) {
                 $isInSchedule = true;
                 $isStatic = $provider instanceof StaticMessageProvider;
             }
@@ -695,7 +723,11 @@ final class SchedulerListener implements ResetInterface
             }
 
             foreach ($provider->getMessages($context) as $otherMessage) {
-                if (self::createSlug($context->name, $otherMessage) === $slug && !$this->isExcluded($slug, $otherMessage)) {
+                if (self::createSlug($context->name, $otherMessage) !== $slug || $this->isExcluded($slug, $otherMessage)) {
+                    continue;
+                }
+
+                if ($isCurrent || !self::hasEndDate($recurringMessage->getTrigger())) {
                     ++$usages;
                 }
             }
@@ -869,12 +901,25 @@ final class SchedulerListener implements ResetInterface
      */
     private function warnOnce(string $key, string $message, array $context = []): void
     {
-        if (isset($this->loggedWarnings[$key])) {
-            return;
+        if ($this->shouldLog($key)) {
+            $this->getLogger()->warning($message, $context);
+        }
+    }
+
+    private function shouldLog(string $key): bool
+    {
+        // A binary MD5 digest takes 16 bytes. Keep shorter keys as they are.
+        if (\strlen($key) >= 16) {
+            $key = md5($key, true);
         }
 
-        $this->loggedWarnings[$key] = true;
-        $this->getLogger()->warning($message, $context);
+        if (isset($this->loggedMessages[$key])) {
+            return false;
+        }
+
+        $this->loggedMessages[$key] = true;
+
+        return true;
     }
 
     private function getLogger(): LoggerInterface

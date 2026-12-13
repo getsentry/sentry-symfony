@@ -13,6 +13,11 @@ services:
     arguments: ['default', '@event_dispatcher']
     tags: [{ scheduler.schedule_provider: { name: default } }]
 
+  sentry.test.schedule_provider.bounded:
+    class: Sentry\SentryBundle\Tests\End2End\App\Scheduler\ScheduleProvider
+    arguments: ['bounded', '@event_dispatcher']
+    tags: [{ scheduler.schedule_provider: { name: bounded } }]
+
   sentry.test.schedule_provider.command:
     class: Sentry\SentryBundle\Tests\End2End\App\Scheduler\ScheduleProvider
     arguments: ['command', '@event_dispatcher']

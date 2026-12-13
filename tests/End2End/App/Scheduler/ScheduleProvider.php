@@ -38,11 +38,10 @@ class ScheduleProvider implements ScheduleProviderInterface
 
     public function getSchedule(): Schedule
     {
-        // Start from a minute ago, so the last run of the every minute schedules is due now
+        // Replay all four runs of the bounded schedule or the latest run of each minute-based cron job.
+        $lastRun = new \DateTimeImmutable('bounded' === $this->name ? '2025-12-31 23:59 UTC' : '-1 minute');
         $state = new ArrayAdapter();
-        $state->get('scheduler_checkpoint_' . $this->name, static function (): array {
-            $lastRun = new \DateTimeImmutable('-1 minute');
-
+        $state->get('scheduler_checkpoint_' . $this->name, static function () use ($lastRun): array {
             return [$lastRun, -1, $lastRun];
         });
 
@@ -76,6 +75,10 @@ class ScheduleProvider implements ScheduleProviderInterface
             ->onFailure(static function (): void {
                 self::$callbacks[] = 'onFailure';
             });
+
+        if ('bounded' === $this->name) {
+            return $schedule->add(RecurringMessage::every('5 minutes', new ScheduledMessage(), '2026-01-01 00:00 UTC', '2026-01-01 00:20 UTC'));
+        }
 
         if ('excluded_command' === $this->name) {
             return $schedule->add(RecurringMessage::cron('* * * * *', new RunCommandMessage("'help'\tlist")));

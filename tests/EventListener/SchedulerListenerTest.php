@@ -844,6 +844,9 @@ final class SchedulerListenerTest extends TestCase
         yield 'every hour' => [static function () { return new PeriodicalTrigger('1 hour'); }, $interval(1, 'hour')];
         yield 'every hour in seconds' => [static function () { return new PeriodicalTrigger(3600); }, $interval(1, 'hour')];
         yield 'every hour with jitter' => [static function () { return new JitterTrigger(new PeriodicalTrigger('1 hour')); }, $interval(1, 'hour')];
+        yield 'fixed interval with only a start date' => [static function () { return new PeriodicalTrigger('1 hour', '2026-01-01 09:00 UTC'); }, $interval(1, 'hour')];
+        yield 'calendar interval with an end date' => [static function () { return new PeriodicalTrigger('1 day', '2026-01-01 09:00 Europe/Vienna', new \DateTimeImmutable('2026-02-01 Europe/Vienna')); }, null];
+        yield 'interval with jitter and an end date' => [static function () { return new JitterTrigger(new PeriodicalTrigger('1 hour', null, '2026-02-01 UTC')); }, null];
         // Newer Symfony versions read ISO day intervals as calendar intervals, which keep the time of day
         $isoDaysAreCalendar = class_exists(PeriodicalTrigger::class) && 'every P1D' === (string) new PeriodicalTrigger('P1D');
 
@@ -942,6 +945,46 @@ final class SchedulerListenerTest extends TestCase
         $this->assertNotNull($monitorConfig);
         $this->assertSame('30 6 * * *', $monitorConfig->getSchedule()->getValue());
         $this->assertSame('Europe/Paris', $monitorConfig->getTimezone());
+    }
+
+    public function testSkippedSchedulesAreLoggedOncePerSlugAndReasonAcrossResets(): void
+    {
+        $listener = new SchedulerListener($this->hub);
+        $this->setListener($listener);
+        $messages = [];
+        $this->logger->method('debug')->willReturnCallback(static function (string $message) use (&$messages): void {
+            $messages[] = $message;
+        });
+
+        $this->schedule->add(
+            RecurringMessage::every('5 minutes', new SendDailyReportMessage(), '2026-01-01 00:00 UTC', '2026-01-01 00:20 UTC'),
+            RecurringMessage::every('5 minutes', new RunCommandMessage('app:other'), '2026-01-01 00:00 UTC', '2026-01-01 00:20 UTC'),
+            RecurringMessage::every(90, new SendDailyReportMessage())
+        );
+
+        foreach ($this->getScheduledEnvelopes() as $envelope) {
+            $this->consume($envelope);
+            $listener->reset();
+        }
+
+        $this->assertSame([], $this->checkIns);
+        $this->assertEqualsCanonicalizing([
+            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry would expect check-ins after the schedule ends.',
+            'Not monitoring the scheduled messages with the slug "default-app-other" because Sentry would expect check-ins after the schedule ends.',
+            'Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry can\'t express their schedule. Cron expressions need dragonmantank/cron-expression 3.3.0 or later.',
+        ], $messages);
+    }
+
+    public function testOnlyTheOpenEndedMessageIsMonitoredWhenSlugsMatch(): void
+    {
+        $this->logger->expects($this->never())->method('warning');
+
+        $this->runPreRunEvents(RecurringMessage::every('5 minutes', new SendDailyReportMessage(), null, '2026-02-01 UTC'));
+        $this->runPreRunEvents(RecurringMessage::every('1 hour', new SendDailyReportMessage()));
+
+        $this->assertCount(1, $this->checkIns);
+        $this->assertNotNull($this->checkIns[0]['monitor_config']);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $this->checkIns[0]['monitor_config']->getSchedule()->toArray());
     }
 
     public function testFixedIntervalWithoutStartKeepsItsStart(): void
