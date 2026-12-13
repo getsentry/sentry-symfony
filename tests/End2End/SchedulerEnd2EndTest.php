@@ -115,7 +115,7 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $checkIns = $this->getCheckIns();
 
         $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($checkIns, 'status'));
-        $this->assertSame('redispatch-scheduled-message', $checkIns[0]['slug']);
+        $this->assertSame(['async-report', 'async-report'], array_column($checkIns, 'slug'));
     }
 
     public function testMessageForAnUnknownTransportDoesNotStopTheWorker(): void

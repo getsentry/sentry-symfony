@@ -12,6 +12,7 @@ use Sentry\CheckInStatus;
 use Sentry\MonitorConfig;
 use Sentry\MonitorSchedule;
 use Sentry\MonitorScheduleUnit;
+use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Sentry\State\HubInterface;
 use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\Messenger\Envelope;
@@ -144,7 +145,7 @@ final class SchedulerListener implements ResetInterface
                 return;
             }
 
-            $this->startCheckIn($preRunEvent);
+            $this->startCheckIn($preRunEvent, $envelope);
         } catch (\Throwable $exception) {
             $this->logException($exception);
         }
@@ -168,12 +169,12 @@ final class SchedulerListener implements ResetInterface
         $this->preRunEvent = null;
     }
 
-    private function startCheckIn(PreRunEvent $event): void
+    private function startCheckIn(PreRunEvent $event, Envelope $envelope): void
     {
         $message = $event->getMessage();
         $context = $event->getMessageContext();
         $schedule = $this->getSchedule($event->getSchedule(), $context);
-        $slug = $this->getMonitorSlug($schedule, $context, $message);
+        $slug = $this->getMonitorSlug($schedule, $context, $envelope);
 
         if (null === $slug) {
             return;
@@ -710,9 +711,9 @@ final class SchedulerListener implements ResetInterface
     /**
      * Returns null when the message can't have a monitor of its own.
      */
-    private function getMonitorSlug(Schedule $schedule, MessageContext $context, object $message): ?string
+    private function getMonitorSlug(Schedule $schedule, MessageContext $context, Envelope $envelope): ?string
     {
-        $slug = self::createSlug($context->name, $message);
+        [$message, $slug] = self::resolveMessage($context->name, $envelope);
 
         if (null === $slug || $this->isExcluded($slug, $message)) {
             return null;
@@ -742,7 +743,9 @@ final class SchedulerListener implements ResetInterface
             }
 
             foreach ($provider->getMessages($context) as $otherMessage) {
-                if (self::createSlug($context->name, $otherMessage) !== $slug || $this->isExcluded($slug, $otherMessage)) {
+                [$otherMessage, $otherSlug] = self::resolveMessage($context->name, $otherMessage);
+
+                if ($otherSlug !== $slug || $this->isExcluded($slug, $otherMessage)) {
                     continue;
                 }
 
@@ -758,12 +761,52 @@ final class SchedulerListener implements ResetInterface
 
         // Other providers decide their messages when they run, so they're only checked against the static ones
         if ($usages > ($isStatic ? 1 : 0)) {
-            $this->warnOnce('shared|' . $slug, \sprintf('Not monitoring the scheduled messages with the slug "%s" because more than one recurring message uses it. Use a separate message class or schedule for each one.', $slug));
+            $this->warnOnce('shared|' . $slug, \sprintf('Not monitoring the scheduled messages with the slug "%s" because more than one recurring message uses it. Use SentryMonitorStamp to give each message a distinct slug.', $slug));
 
             return null;
         }
 
         return $slug;
+    }
+
+    /**
+     * The schedule contains the wrapper, but the worker may receive only the inner envelope.
+     * Resolve both to the same message and slug for exclusions and duplicate detection.
+     *
+     * @return array{object, string|null}
+     */
+    private static function resolveMessage(string $scheduleName, object $message): array
+    {
+        $stamp = null;
+
+        while ($message instanceof Envelope || $message instanceof RedispatchMessage) {
+            if ($message instanceof RedispatchMessage) {
+                $message = $message->envelope;
+                continue;
+            }
+
+            $stamp = $message->last(SentryMonitorStamp::class) ?? $stamp;
+            $message = $message->getMessage();
+        }
+
+        $slug = null !== $stamp ? self::normalizeCustomSlug($stamp->getSlug()) : null;
+
+        return [$message, $slug ?? self::createSlug($scheduleName, $message)];
+    }
+
+    private static function normalizeCustomSlug(string $slug): ?string
+    {
+        // Don't turn command options such as "report --token=secret" into monitor names.
+        if (preg_match('/(?:^|\s)--?\w[\w-]*(?:=|\s)/', trim($slug))) {
+            return null;
+        }
+
+        $slug = (string) preg_replace('/[^a-z0-9_]+/', '-', strtolower($slug));
+        // Keep the first separator in a run, so "daily__--report" becomes "daily_report".
+        $slug = (string) preg_replace('/([-_])[-_]+/', '$1', $slug);
+        $slug = rtrim(substr(ltrim($slug, '-_'), 0, self::MAX_SLUG_LENGTH), '-_');
+
+        return '' === $slug || ctype_digit($slug) ? null : $slug;
     }
 
     private static function createSlug(string $scheduleName, object $message): ?string
@@ -788,8 +831,6 @@ final class SchedulerListener implements ResetInterface
 
     private static function getMessageName(object $message): ?string
     {
-        $message = self::unwrap($message);
-
         if ($message instanceof RunCommandMessage) {
             // Arguments and options can contain secrets. Only accept a command name
             // in the first position, so a leading option's value can't become the slug.
@@ -815,20 +856,19 @@ final class SchedulerListener implements ResetInterface
     private function isSentToAnotherTransport(Envelope $envelope): bool
     {
         $message = $envelope->getMessage();
-        $name = self::getMessageName($message) ?? \get_class($message);
 
         // Symfony 6.4 to 8.1 handle a RedispatchMessage by dispatching its message to the given transports
         if ($message instanceof RedispatchMessage) {
-            return $this->hasSenders(Envelope::wrap($message->envelope, [new TransportNamesStamp($message->transportNames)]), $name);
+            return $this->hasSenders(Envelope::wrap($message->envelope, [new TransportNamesStamp($message->transportNames)]));
         }
 
-        return \array_key_exists(self::REDISPATCH_STAMP, $envelope->all()) && $this->hasSenders($envelope, $name);
+        return \array_key_exists(self::REDISPATCH_STAMP, $envelope->all()) && $this->hasSenders($envelope);
     }
 
     /**
      * Whether a transport other than the sync one, which handles the message in the same run, takes the message.
      */
-    private function hasSenders(Envelope $envelope, string $messageName): bool
+    private function hasSenders(Envelope $envelope): bool
     {
         if (null === $this->sendersLocator) {
             return true;
@@ -842,6 +882,7 @@ final class SchedulerListener implements ResetInterface
             }
         } catch (\Throwable $exception) {
             // Such as a transport name that doesn't exist, which fails the run anyway
+            $messageName = self::getMessageName($envelope->getMessage()) ?? \get_class($envelope->getMessage());
             $this->warnOnce('transport|' . $messageName, 'Failed to send a cron check-in for a scheduled message.', ['exception' => $exception]);
 
             return true;
@@ -856,7 +897,6 @@ final class SchedulerListener implements ResetInterface
             return false;
         }
 
-        $message = self::unwrap($message);
         $names = [$slug];
 
         // Their class would match every command or service call
@@ -899,15 +939,6 @@ final class SchedulerListener implements ResetInterface
         }
 
         return false;
-    }
-
-    private static function unwrap(object $message): object
-    {
-        if ($message instanceof RedispatchMessage) {
-            $message = $message->envelope;
-        }
-
-        return $message instanceof Envelope ? $message->getMessage() : $message;
     }
 
     private function logException(\Throwable $exception): void

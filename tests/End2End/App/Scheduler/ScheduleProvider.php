@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tests\End2End\App\Scheduler;
 
+use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Console\Messenger\RunCommandMessage;
+use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Message\RedispatchMessage;
 use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Scheduler\RecurringMessage;
@@ -85,7 +87,9 @@ class ScheduleProvider implements ScheduleProviderInterface
         }
 
         if ('redispatch' === $this->name) {
-            return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'async')));
+            $envelope = new Envelope(new ScheduledMessage(), [new SentryMonitorStamp('async--report')]);
+
+            return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage($envelope, 'async')));
         }
 
         return $schedule->add(
