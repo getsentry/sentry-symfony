@@ -227,6 +227,7 @@ abstract class SentryExtensionTest extends TestCase
             new Reference(HubInterface::class),
             new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
             ['app:cleanup', '/^reports-/'],
+            new Reference('messenger.receiver_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
         ], $definition->getArguments());
         $this->assertSame([
             'kernel.event_listener' => [

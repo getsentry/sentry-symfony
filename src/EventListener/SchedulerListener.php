@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\EventListener;
 
 use Composer\InstalledVersions;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Sentry\CheckInStatus;
@@ -23,6 +24,7 @@ use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
 use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Scheduler\Generator\MessageContext;
+use Symfony\Component\Scheduler\Messenger\SchedulerTransport;
 use Symfony\Component\Scheduler\Messenger\ServiceCallMessage;
 use Symfony\Component\Scheduler\Schedule;
 use Symfony\Component\Scheduler\ScheduleProviderInterface;
@@ -71,6 +73,11 @@ final class SchedulerListener implements ResetInterface
     private $excludedMessages;
 
     /**
+     * @var ContainerInterface|null
+     */
+    private $receiverLocator;
+
+    /**
      * @var array<string, array{slug: string, check_in_id: string, monitor_config: MonitorConfig, started_at: float}>
      */
     private $checkIns = [];
@@ -97,11 +104,12 @@ final class SchedulerListener implements ResetInterface
     /**
      * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
      */
-    public function __construct(HubInterface $hub, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [])
+    public function __construct(HubInterface $hub, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [], ?ContainerInterface $receiverLocator = null)
     {
         $this->hub = $hub;
         $this->sendersLocator = $sendersLocator;
         $this->excludedMessages = $excludedMessages;
+        $this->receiverLocator = $receiverLocator;
         $this->schedules = new \SplObjectStorage();
     }
 
@@ -127,6 +135,9 @@ final class SchedulerListener implements ResetInterface
         }
 
         try {
+            // Remember the schedule before redispatch in case this worker also consumes the other transport.
+            $this->rememberReceiverSchedule($preRunEvent->getSchedule(), $event->getReceiverName());
+
             // A message sent to another transport is monitored when a worker consumes it there
             if ($this->isSentToAnotherTransport($envelope)) {
                 return;
@@ -216,6 +227,31 @@ final class SchedulerListener implements ResetInterface
             );
         } catch (\Throwable $exception) {
             $this->logException($exception);
+        }
+    }
+
+    /**
+     * Rebuilding the worker's schedule would register its callbacks twice on
+     * the shared event dispatcher on Symfony 8.1 and earlier.
+     */
+    private function rememberReceiverSchedule(ScheduleProviderInterface $provider, string $receiverName): void
+    {
+        if (null === $this->receiverLocator || !$this->receiverLocator->has($receiverName)) {
+            return;
+        }
+
+        $receiver = $this->receiverLocator->get($receiverName);
+
+        if (!$receiver instanceof SchedulerTransport) {
+            return;
+        }
+
+        // Custom message generators don't have to expose a schedule.
+        $generator = $receiver->getMessageGenerator();
+        $schedule = \is_callable([$generator, 'getSchedule']) ? $generator->getSchedule() : null;
+
+        if ($schedule instanceof Schedule) {
+            $this->schedules[$provider] = $schedule;
         }
     }
 
