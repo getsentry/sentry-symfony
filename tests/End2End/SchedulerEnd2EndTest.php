@@ -63,6 +63,16 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame(['type' => 'crontab', 'value' => '* * * * *', 'unit' => ''], $checkIns[0]['schedule']);
     }
 
+    public function testCommandCheckInsOmitArgumentsAndOptions(): void
+    {
+        $this->consume(1, 'scheduler_command');
+
+        $checkIns = $this->getCheckIns();
+
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::error()], array_column($checkIns, 'status'));
+        $this->assertSame(['command-main-command', 'command-main-command'], array_column($checkIns, 'slug'));
+    }
+
     public function testMonitoringDoesNotDuplicateScheduleCallbacks(): void
     {
         $this->consume(2, 'scheduler_default');

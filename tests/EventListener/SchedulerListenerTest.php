@@ -343,6 +343,15 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame([], $this->checkIns);
     }
 
+    public function testCommandWithAmbiguousLeadingOptionIsNotReported(): void
+    {
+        $this->schedule->add(RecurringMessage::cron('0 * * * *', new RunCommandMessage('--api-key secret app:send-report')));
+
+        $this->consume($this->getScheduledEnvelope());
+
+        $this->assertSame([], $this->checkIns);
+    }
+
     public function testRetryIsReportedAsItsOwnRun(): void
     {
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
@@ -437,12 +446,13 @@ final class SchedulerListenerTest extends TestCase
     public function slugDataProvider(): iterable
     {
         yield 'message class' => ['default', static function () { return new SendDailyReportMessage(); }, 'default-send-daily-report-message'];
-        yield 'command' => ['default', static function () { return new RunCommandMessage('app:send-report --force'); }, 'default-app-send-report-force'];
+        yield 'command' => ['default', static function () { return new RunCommandMessage('app:send-report --force'); }, 'default-app-send-report'];
+        yield 'quoted command' => ['default', static function () { return new RunCommandMessage("  \"app:send-report\"\tprivate-id --api-key=secret"); }, 'default-app-send-report'];
         yield 'service call' => ['default', static function () { return new ServiceCallMessage('app.report_sender', 'send'); }, 'default-app-report_sender-send'];
         yield 'service call with __invoke' => ['default', static function () { return new ServiceCallMessage('App\Report\Sender'); }, 'default-app-report-sender'];
         yield 'message in an envelope' => ['default', static function () { return new Envelope(new SendDailyReportMessage()); }, 'default-send-daily-report-message'];
         yield 'named schedule' => ['reports', static function () { return new SendDailyReportMessage(); }, 'reports-send-daily-report-message'];
-        yield 'long slug' => ['default', static function () { return new RunCommandMessage('app:a-very-long-command-name --with-many --options --and-more'); }, 'default-app-a-very-long-command-name-with-fafdd943'];
+        yield 'long slug' => ['default', static function () { return new RunCommandMessage('app:a-very-long-command-name-with-many-options-and-more --api-key=secret'); }, 'default-app-a-very-long-command-name-with-fafdd943'];
     }
 
     /**
@@ -481,14 +491,15 @@ final class SchedulerListenerTest extends TestCase
 
         yield 'message class' => [$report, $report, 'default-send-daily-report-message'];
         yield 'command' => [$command('app:send-report'), $command('app:send-report'), 'default-app-send-report'];
+        yield 'command with different arguments' => [$command('app:send-report first'), $command('app:send-report second'), 'default-app-send-report'];
         yield 'redispatched message' => [static function (): object { return new RedispatchMessage(new SendDailyReportMessage(), 'async'); }, $report, 'default-send-daily-report-message'];
     }
 
     public function testLongSlugsThatShareAPrefixAreReported(): void
     {
         $this->schedule->add(
-            RecurringMessage::cron('0 * * * *', new RunCommandMessage('app:a-very-long-command-name --with-many --options --first')),
-            RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:a-very-long-command-name --with-many --options --second'))
+            RecurringMessage::cron('0 * * * *', new RunCommandMessage('app:a-very-long-command-name-with-many-options-first')),
+            RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:a-very-long-command-name-with-many-options-second'))
         );
 
         foreach ($this->getScheduledEnvelopes() as $envelope) {
@@ -606,7 +617,7 @@ final class SchedulerListenerTest extends TestCase
             $this->consume($envelope);
         }
 
-        $this->assertSame(['default-app-send-report-all', 'default-app-send-report-all'], array_column($this->checkIns, 'slug'));
+        $this->assertSame(['default-app-send-report', 'default-app-send-report'], array_column($this->checkIns, 'slug'));
     }
 
     public function testScheduleOfMessageThatCrossedATransport(): void
