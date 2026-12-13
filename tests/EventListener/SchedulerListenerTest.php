@@ -532,6 +532,9 @@ final class SchedulerListenerTest extends TestCase
     public function excludedMessageDataProvider(): iterable
     {
         yield 'command name' => ['app:excluded --force', true];
+        yield 'quoted command name' => ['"app:excluded" --force', true];
+        yield 'tab after command name' => ["app:excluded\t--force", true];
+        yield 'quoted command with a similar name' => ['"app:excluded-extra" --force', false];
         yield 'slug pattern' => ['cleanup', true];
         yield 'other command' => ['app:included', false];
         yield 'other message class' => [null, false];
