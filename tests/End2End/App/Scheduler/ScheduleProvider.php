@@ -15,6 +15,11 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 class ScheduleProvider implements ScheduleProviderInterface
 {
     /**
+     * @var list<string>
+     */
+    public static $callbacks = [];
+
+    /**
      * @var string
      */
     private $name;
@@ -40,35 +45,40 @@ class ScheduleProvider implements ScheduleProviderInterface
             return [$lastRun, -1, $lastRun];
         });
 
+        // Symfony 8.2+ keeps callbacks on the schedule instead of the shared dispatcher.
+        $schedule = method_exists(Schedule::class, 'getEventDispatcher') ? new Schedule() : new Schedule($this->dispatcher);
+        $schedule->stateful($state);
+
         if ('unknown_transport' === $this->name) {
-            return (new Schedule())
-                ->stateful($state)
-                ->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'unknown')));
+            return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'unknown')));
         }
 
         if ('cancelled' === $this->name) {
-            // Symfony 8.2+ keeps the listeners of before() on the schedule
-            $schedule = class_exists('Symfony\Component\Messenger\Stamp\RedispatchStamp') ? new Schedule() : new Schedule($this->dispatcher);
-
             return $schedule
-                ->stateful($state)
                 ->add(RecurringMessage::cron('* * * * *', new ScheduledMessage()))
                 ->before(static function (PreRunEvent $event): void {
                     $event->shouldCancel(true);
                 });
         }
 
+        $schedule
+            ->before(static function (): void {
+                self::$callbacks[] = 'before';
+            })
+            ->after(static function (): void {
+                self::$callbacks[] = 'after';
+            })
+            ->onFailure(static function (): void {
+                self::$callbacks[] = 'onFailure';
+            });
+
         if ('redispatch' === $this->name) {
-            return (new Schedule())
-                ->stateful($state)
-                ->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'async')));
+            return $schedule->add(RecurringMessage::cron('* * * * *', new RedispatchMessage(new ScheduledMessage(), 'async')));
         }
 
-        return (new Schedule())
-            ->stateful($state)
-            ->add(
-                RecurringMessage::cron('* * * * *', new ScheduledMessage()),
-                RecurringMessage::cron('* * * * *', new FailingScheduledMessage())
-            );
+        return $schedule->add(
+            RecurringMessage::cron('* * * * *', new ScheduledMessage()),
+            RecurringMessage::cron('* * * * *', new FailingScheduledMessage())
+        );
     }
 }

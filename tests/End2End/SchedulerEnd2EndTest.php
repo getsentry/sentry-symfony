@@ -9,6 +9,7 @@ use Sentry\CheckInStatus;
 use Sentry\EventType;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithScheduler;
 use Sentry\SentryBundle\Tests\End2End\App\Messenger\StaticInMemoryTransport;
+use Sentry\SentryBundle\Tests\End2End\App\Scheduler\ScheduleProvider;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -37,11 +38,12 @@ final class SchedulerEnd2EndTest extends KernelTestCase
 
         StubTransport::$events = [];
         StaticInMemoryTransport::reset();
+        ScheduleProvider::$callbacks = [];
     }
 
     public function testScheduledMessagesSendCheckIns(): void
     {
-        $this->consume('scheduler_default', 2);
+        $this->consume(2, 'scheduler_default');
 
         $checkIns = $this->getCheckIns();
 
@@ -61,13 +63,28 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame(['type' => 'crontab', 'value' => '* * * * *', 'unit' => ''], $checkIns[0]['schedule']);
     }
 
+    public function testMonitoringDoesNotDuplicateScheduleCallbacks(): void
+    {
+        $this->consume(2, 'scheduler_default');
+
+        $this->assertSame(['before', 'after', 'before', 'onFailure'], ScheduleProvider::$callbacks);
+    }
+
+    public function testCallbacksRunOncePerDeliveryWhenTheSameWorkerConsumesBothTransports(): void
+    {
+        $this->consume(2, 'scheduler_redispatch', 'async');
+
+        $this->assertSame(['before', 'after', 'before', 'after'], ScheduleProvider::$callbacks);
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->getCheckIns(), 'status'));
+    }
+
     public function testRedispatchedMessageIsMonitoredWhenConsumed(): void
     {
-        $this->consume('scheduler_redispatch', 1);
+        $this->consume(1, 'scheduler_redispatch');
 
         $this->assertSame([], $this->getCheckIns());
 
-        $this->consume('async', 1);
+        $this->consume(1, 'async');
 
         $checkIns = $this->getCheckIns();
 
@@ -77,25 +94,25 @@ final class SchedulerEnd2EndTest extends KernelTestCase
 
     public function testMessageForAnUnknownTransportDoesNotStopTheWorker(): void
     {
-        $this->consume('scheduler_unknown_transport', 1);
+        $this->consume(1, 'scheduler_unknown_transport');
 
         $this->assertSame([], $this->getCheckIns());
     }
 
     public function testRunCancelledByTheScheduleIsNotReported(): void
     {
-        $this->consume('scheduler_cancelled', 1);
+        $this->consume(1, 'scheduler_cancelled');
 
         $this->assertSame([], $this->getCheckIns());
     }
 
-    private function consume(string $receiver, int $limit): void
+    private function consume(int $limit, string ...$receivers): void
     {
         $application = new Application(static::bootKernel());
 
         $commandTester = new CommandTester($application->find('messenger:consume'));
         $commandTester->execute([
-            'receivers' => [$receiver],
+            'receivers' => $receivers,
             '--limit' => $limit,
             '--time-limit' => 5,
         ]);
