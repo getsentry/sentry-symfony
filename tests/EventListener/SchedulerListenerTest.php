@@ -844,6 +844,9 @@ final class SchedulerListenerTest extends TestCase
         yield 'every hour' => [static function () { return new PeriodicalTrigger('1 hour'); }, $interval(1, 'hour')];
         yield 'every hour in seconds' => [static function () { return new PeriodicalTrigger(3600); }, $interval(1, 'hour')];
         yield 'every hour with jitter' => [static function () { return new JitterTrigger(new PeriodicalTrigger('1 hour')); }, $interval(1, 'hour')];
+        yield 'fixed interval with only a start date' => [static function () { return new PeriodicalTrigger('1 hour', '2026-01-01 09:00 UTC'); }, $interval(1, 'hour')];
+        yield 'calendar interval with an end date' => [static function () { return new PeriodicalTrigger('1 day', '2026-01-01 09:00 Europe/Vienna', new \DateTimeImmutable('2026-02-01 Europe/Vienna')); }, null];
+        yield 'interval with jitter and an end date' => [static function () { return new JitterTrigger(new PeriodicalTrigger('1 hour', null, '2026-02-01 UTC')); }, null];
         // Newer Symfony versions read ISO day intervals as calendar intervals, which keep the time of day
         $isoDaysAreCalendar = class_exists(PeriodicalTrigger::class) && 'every P1D' === (string) new PeriodicalTrigger('P1D');
 
@@ -942,6 +945,21 @@ final class SchedulerListenerTest extends TestCase
         $this->assertNotNull($monitorConfig);
         $this->assertSame('30 6 * * *', $monitorConfig->getSchedule()->getValue());
         $this->assertSame('Europe/Paris', $monitorConfig->getTimezone());
+    }
+
+    public function testOnlyTheOpenEndedMessageIsMonitoredWhenSlugsMatch(): void
+    {
+        $this->logger->expects($this->never())->method('warning');
+        $this->logger->expects($this->once())
+            ->method('debug')
+            ->with('Not monitoring the scheduled messages with the slug "default-send-daily-report-message" because Sentry would expect check-ins after the schedule ends.');
+
+        $this->runPreRunEvents(RecurringMessage::every('5 minutes', new SendDailyReportMessage(), null, '2026-02-01 UTC'));
+        $this->runPreRunEvents(RecurringMessage::every('1 hour', new SendDailyReportMessage()));
+
+        $this->assertCount(1, $this->checkIns);
+        $this->assertNotNull($this->checkIns[0]['monitor_config']);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $this->checkIns[0]['monitor_config']->getSchedule()->toArray());
     }
 
     public function testFixedIntervalWithoutStartKeepsItsStart(): void

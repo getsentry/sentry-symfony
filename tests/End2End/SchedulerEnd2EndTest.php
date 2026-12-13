@@ -63,6 +63,14 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame(['type' => 'crontab', 'value' => '* * * * *', 'unit' => ''], $checkIns[0]['schedule']);
     }
 
+    public function testBoundedScheduleRunsWithoutCheckIns(): void
+    {
+        $this->consume(4, 'scheduler_bounded');
+
+        $this->assertSame(['before', 'after', 'before', 'after', 'before', 'after', 'before', 'after'], ScheduleProvider::$callbacks);
+        $this->assertSame([], $this->getCheckIns());
+    }
+
     public function testCommandCheckInsOmitArgumentsAndOptions(): void
     {
         $this->consume(1, 'scheduler_command');
