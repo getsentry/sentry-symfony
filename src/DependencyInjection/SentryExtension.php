@@ -96,11 +96,15 @@ final class SentryExtension extends ConfigurableExtension
 
         $this->registerMessengerListenerConfiguration($container, $messengerConfig);
         $this->registerSchedulerListenerConfiguration($container, $mergedConfig);
-        $this->registerTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerDbalTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerTwigTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerCacheTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerHttpClientTracingConfiguration($container, $mergedConfig['tracing']);
+
+        /** @var array<string, mixed> $tracingConfig */
+        $tracingConfig = $mergedConfig['tracing'];
+
+        $this->registerTracingConfiguration($container, $tracingConfig);
+        $this->registerDbalTracingConfiguration($container, $tracingConfig);
+        $this->registerTwigTracingConfiguration($container, $tracingConfig);
+        $this->registerCacheTracingConfiguration($container, $tracingConfig);
+        $this->registerHttpClientTracingConfiguration($container, $tracingConfig);
 
         if (!interface_exists(TokenStorageInterface::class)) {
             $container->removeDefinition(LoginListener::class);
