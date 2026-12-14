@@ -50,17 +50,52 @@ final class MonitorConfigStamp implements StampInterface
 
         $type = $this->config['type'] ?? null;
         $value = $this->config['value'] ?? null;
-        $timezone = $this->config['timezone'] ?? null;
-        if (MonitorSchedule::TYPE_CRONTAB === $type && \is_string($value) && (null === $timezone || \is_string($timezone))) {
-            return new MonitorConfig(MonitorSchedule::crontab($value), null, null, $timezone);
+
+        if (MonitorSchedule::TYPE_CRONTAB === $type) {
+            return self::createCrontabMonitorConfig($value, $this->config['timezone'] ?? null);
         }
 
+        if (MonitorSchedule::TYPE_INTERVAL === $type) {
+            return self::createIntervalMonitorConfig($value, $this->config['unit'] ?? null);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param int|string|null $value
+     * @param int|string|null $timezone
+     */
+    private static function createCrontabMonitorConfig($value, $timezone): ?MonitorConfig
+    {
+        if (!\is_string($value) || '' === $value) {
+            return null;
+        }
+
+        if (null !== $timezone && !\is_string($timezone)) {
+            return null;
+        }
+
+        // Symfony's XML encoder decodes an empty <timezone/> element as an empty string.
+        if ('' === $timezone) {
+            $timezone = null;
+        }
+
+        return new MonitorConfig(MonitorSchedule::crontab($value), null, null, $timezone);
+    }
+
+    /**
+     * @param int|string|null $value
+     * @param int|string|null $unit
+     */
+    private static function createIntervalMonitorConfig($value, $unit): ?MonitorConfig
+    {
         // Symfony's XML encoder returns interval values as strings.
         if (\is_string($value) && (string) (int) $value === $value) {
             $value = (int) $value;
         }
 
-        if (MonitorSchedule::TYPE_INTERVAL !== $type || !\is_int($value) || $value < 1) {
+        if (!\is_int($value) || $value < 1) {
             return null;
         }
 
@@ -70,7 +105,7 @@ final class MonitorConfigStamp implements StampInterface
             'day' => MonitorScheduleUnit::day(),
             'week' => MonitorScheduleUnit::week(),
         ];
-        $unit = $this->config['unit'] ?? null;
+
         if (!\is_string($unit) || !isset($units[$unit])) {
             return null;
         }

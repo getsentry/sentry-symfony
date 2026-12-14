@@ -159,8 +159,7 @@ final class SchedulerListener implements ResetInterface
             return;
         }
 
-        $event->setEnvelope($envelope->with($this->redispatches[$stamp]));
-        unset($this->redispatches[$stamp]);
+        $event->setEnvelope($envelope->withoutAll(MonitorConfigStamp::class)->with($this->redispatches[$stamp]));
     }
 
     public function handlePostRunEvent(PostRunEvent $event): void
@@ -206,11 +205,14 @@ final class SchedulerListener implements ResetInterface
 
         // A failure transport can receive a job that the scheduler originally handled itself.
         if (null !== $schedule && !$event->getSchedule() instanceof Schedule && $envelope->last(ScheduledStamp::class)) {
-            $configStamp = new MonitorConfigStamp($monitorConfig->getSchedule()->toArray() + [
+            $config = $monitorConfig->getSchedule()->toArray() + [
                 'id' => $id,
                 'slug' => $slug,
-                'timezone' => $monitorConfig->getTimezone(),
-            ]);
+            ];
+            if (null !== $monitorConfig->getTimezone()) {
+                $config['timezone'] = $monitorConfig->getTimezone();
+            }
+            $configStamp = new MonitorConfigStamp($config);
             $received->addStamps($configStamp);
         }
 

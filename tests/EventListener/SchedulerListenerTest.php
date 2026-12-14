@@ -1270,25 +1270,221 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
     }
 
+    public function testInProcessRetryOfRedispatchSendKeepsTheConfigWithoutDuplicatingStamp(): void
+    {
+        if (class_exists('Symfony\Component\Messenger\Stamp\RedispatchStamp')) {
+            $this->markTestSkipped('Symfony 8.2 forwards the envelope directly.');
+        }
+
+        $calls = 0;
+        $received = $this->receiveRedispatchMessage($calls);
+        $wrapper = $received->getMessage();
+        $this->assertInstanceOf(RedispatchMessage::class, $wrapper);
+        $this->assertInstanceOf(Envelope::class, $wrapper->envelope);
+
+        $firstSend = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($firstSend);
+        $secondSend = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($secondSend);
+        $thirdSend = new SendMessageToTransportsEvent($secondSend->getEnvelope(), []);
+        $this->dispatcher->dispatch($thirdSend);
+
+        $this->assertCount(1, $secondSend->getEnvelope()->all(MonitorConfigStamp::class));
+        $this->assertCount(1, $thirdSend->getEnvelope()->all(MonitorConfigStamp::class));
+        $this->assertSame(0, $calls);
+    }
+
+    public function testDirectScheduledMessageRetriedFromFailureTransportKeepsTheConfig(): void
+    {
+        $calls = 0;
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $this->schedule->add(RecurringMessage::every('1 hour', new SendDailyReportMessage(), '2026-01-01 00:00 UTC'));
+        $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
+        $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
+
+        $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
+        $this->dispatcher->dispatch($received);
+        $failedEnvelope = $received->getEnvelope();
+        $this->dispatcher->dispatch(new WorkerMessageFailedEvent($failedEnvelope, 'scheduler_default', new \RuntimeException()));
+
+        $serializer = new PhpSerializer();
+        $queued = $serializer->decode($serializer->encode($failedEnvelope->with(
+            new SentToFailureTransportStamp('scheduler_default'),
+            new RedeliveryStamp(1)
+        )));
+
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($queued, null, 'failed');
+
+        $this->assertSame(0, $calls);
+        $this->assertSame([
+            CheckInStatus::inProgress(),
+            CheckInStatus::error(),
+            CheckInStatus::inProgress(),
+            CheckInStatus::ok(),
+        ], array_column($this->checkIns, 'status'));
+        $config = $this->checkIns[2]['monitor_config'];
+        $this->assertNotNull($config);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $config->getSchedule()->toArray());
+    }
+
+    /**
+     * @dataProvider monitorConfigStampDataProvider
+     *
+     * @param array<string, int|string|null>                                                        $config
+     * @param array{type: string, value: int|string, unit: string|null, timezone: string|null}|null $expected
+     */
+    public function testMonitorConfigStampToMonitorConfig(array $config, string $id, string $slug, ?array $expected): void
+    {
+        $stamp = new MonitorConfigStamp($config);
+        $monitorConfig = $stamp->toMonitorConfig($id, $slug);
+
+        if (null === $expected) {
+            $this->assertNull($monitorConfig);
+
+            return;
+        }
+
+        $this->assertNotNull($monitorConfig);
+        $schedule = $monitorConfig->getSchedule();
+        $this->assertSame($expected['type'], $schedule->getType());
+        $this->assertSame($expected['value'], $schedule->getValue());
+        $this->assertSame($expected['unit'], null !== $schedule->getUnit() ? (string) $schedule->getUnit() : null);
+        $this->assertSame($expected['timezone'], $monitorConfig->getTimezone());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, int|string|null>, string, string, array{type: string, value: int|string, unit: string|null, timezone: string|null}|null}>
+     */
+    public function monitorConfigStampDataProvider(): iterable
+    {
+        yield 'crontab with timezone' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => 'Europe/Vienna', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => 'Europe/Vienna'],
+        ];
+        yield 'crontab without timezone' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => null],
+        ];
+        yield 'crontab with empty string timezone from xml' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => '', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => null],
+        ];
+        yield 'crontab with empty expression' => [
+            ['type' => 'crontab', 'value' => '', 'timezone' => 'UTC', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'crontab with non-string value' => [
+            ['type' => 'crontab', 'value' => 1, 'timezone' => 'UTC', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval minute' => [
+            ['type' => 'interval', 'value' => 5, 'unit' => 'minute', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 5, 'unit' => 'minute', 'timezone' => null],
+        ];
+        yield 'interval stringified int from xml' => [
+            ['type' => 'interval', 'value' => '1', 'unit' => 'hour', 'timezone' => '', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'timezone' => null],
+        ];
+        yield 'interval day' => [
+            ['type' => 'interval', 'value' => 2, 'unit' => 'day', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 2, 'unit' => 'day', 'timezone' => null],
+        ];
+        yield 'interval week' => [
+            ['type' => 'interval', 'value' => 3, 'unit' => 'week', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 3, 'unit' => 'week', 'timezone' => null],
+        ];
+        yield 'interval zero value' => [
+            ['type' => 'interval', 'value' => 0, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval negative string value' => [
+            ['type' => 'interval', 'value' => '-1', 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval non-integer value' => [
+            ['type' => 'interval', 'value' => '1.5', 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval unsupported unit' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'month', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'unknown schedule type' => [
+            ['type' => 'unknown', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'mismatched id' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'different',
+            'report',
+            null,
+        ];
+        yield 'mismatched slug' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'different',
+            null,
+        ];
+    }
+
     public function testMonitorConfigStampSurvivesSymfonySerialization(): void
     {
         if (!class_exists(\Symfony\Component\Serializer\Serializer::class)) {
             $this->markTestSkipped('This test requires the "symfony/serializer" Composer package.');
         }
 
-        $schedule = ['type' => 'interval', 'value' => 1, 'unit' => 'hour'];
-        $stamp = new MonitorConfigStamp($schedule + ['id' => 'abc123', 'slug' => 'report']);
-        $envelope = new Envelope(new SendDailyReportMessage(), [$stamp]);
+        $cases = [
+            [['type' => 'interval', 'value' => 1, 'unit' => 'hour'], null],
+            [['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => 'Europe/Vienna'], 'Europe/Vienna'],
+            [['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => null], null],
+        ];
 
-        foreach (['json', 'xml'] as $format) {
-            $serializer = new Serializer(null, $format);
-            $decoded = $serializer->decode($serializer->encode($envelope))->last(MonitorConfigStamp::class);
-            $this->assertNotNull($decoded);
-            $config = $decoded->toMonitorConfig('abc123', 'report');
-            $this->assertNotNull($config);
-            $this->assertSame($schedule, $config->getSchedule()->toArray());
-            $this->assertNull($decoded->toMonitorConfig('different', 'report'));
-            $this->assertNull($decoded->toMonitorConfig('abc123', 'different'));
+        foreach ($cases as [$schedule, $expectedTimezone]) {
+            $stamp = new MonitorConfigStamp($schedule + ['id' => 'abc123', 'slug' => 'report']);
+            $envelope = new Envelope(new SendDailyReportMessage(), [$stamp]);
+
+            foreach (['json', 'xml'] as $format) {
+                $serializer = new Serializer(null, $format);
+                $decoded = $serializer->decode($serializer->encode($envelope))->last(MonitorConfigStamp::class);
+                $this->assertNotNull($decoded);
+                $config = $decoded->toMonitorConfig('abc123', 'report');
+                $this->assertNotNull($config);
+                $this->assertSame($schedule['type'], $config->getSchedule()->getType());
+                $this->assertSame($schedule['value'], $config->getSchedule()->getValue());
+                $this->assertSame($expectedTimezone, $config->getTimezone());
+                $this->assertNull($decoded->toMonitorConfig('different', 'report'));
+                $this->assertNull($decoded->toMonitorConfig('abc123', 'different'));
+            }
         }
     }
 
