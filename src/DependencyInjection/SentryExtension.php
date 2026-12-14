@@ -116,6 +116,7 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerConfiguration(ContainerBuilder $container, array $config): void
     {
+        /** @var array<string, mixed> $options */
         $options = $config['options'];
 
         if (\array_key_exists('dsn', $config)) {
