@@ -192,11 +192,12 @@ final class SchedulerListener implements ResetInterface
             return;
         }
 
+        $id = $context->id;
         $configStamp = $envelope->last(MonitorConfigStamp::class);
         if (null !== $schedule) {
             $monitorConfig = $this->createMonitorConfig($schedule, $context, $slug);
         } else {
-            $monitorConfig = null !== $configStamp ? $configStamp->toMonitorConfig($context->id, $slug) : null;
+            $monitorConfig = null !== $configStamp ? $configStamp->toMonitorConfig($id, $slug) : null;
         }
 
         if (null === $monitorConfig) {
@@ -206,22 +207,14 @@ final class SchedulerListener implements ResetInterface
         // A failure transport can receive a job that the scheduler originally handled itself.
         if (null !== $schedule && !$event->getSchedule() instanceof Schedule && $envelope->last(ScheduledStamp::class)) {
             $configStamp = new MonitorConfigStamp($monitorConfig->getSchedule()->toArray() + [
-                'id' => $context->id,
+                'id' => $id,
                 'slug' => $slug,
                 'timezone' => $monitorConfig->getTimezone(),
             ]);
             $received->addStamps($configStamp);
         }
 
-        // Before Symfony 8.2 the handler forwards an inner envelope, including on retries.
-        if (null !== $configStamp && $message instanceof RedispatchMessage && $message->envelope instanceof Envelope) {
-            $stamp = $message->envelope->last(ScheduledStamp::class);
-            if (null !== $stamp) {
-                $this->redispatches[$stamp] = $configStamp;
-            }
-        }
-
-        if ($this->isSentToAnotherTransport($envelope)) {
+        if ($this->prepareRedispatch($envelope, $configStamp)) {
             return;
         }
 
@@ -292,7 +285,11 @@ final class SchedulerListener implements ResetInterface
         $generator = $receiver->getMessageGenerator();
 
         // Only Symfony's generator guarantees that getSchedule() reuses the active schedule.
-        return $generator instanceof MessageGenerator && \is_callable([$generator, 'getSchedule']) ? $generator->getSchedule() : null;
+        if (!class_exists(MessageGenerator::class) || !$generator instanceof MessageGenerator || !\is_callable([$generator, 'getSchedule'])) {
+            return null;
+        }
+
+        return $generator->getSchedule();
     }
 
     private function getKey(MessageContext $context, object $message): string
@@ -876,13 +873,22 @@ final class SchedulerListener implements ResetInterface
         return (string) preg_replace('/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/', '-', $class->getShortName());
     }
 
-    private function isSentToAnotherTransport(Envelope $envelope): bool
+    /**
+     * Returns true when another worker will start the check-in.
+     */
+    private function prepareRedispatch(Envelope $envelope, ?MonitorConfigStamp $configStamp): bool
     {
         $message = $envelope->getMessage();
 
-        // Symfony 6.4 to 8.1 handle a RedispatchMessage by dispatching its message to the given transports
+        // Before Symfony 8.2 the handler forwards the inner envelope, including on retries.
         if ($message instanceof RedispatchMessage) {
-            return $this->hasSenders(Envelope::wrap($message->envelope, [new TransportNamesStamp($message->transportNames)]));
+            $inner = Envelope::wrap($message->envelope, [new TransportNamesStamp($message->transportNames)]);
+            $stamp = $inner->last(ScheduledStamp::class);
+            if (null !== $configStamp && null !== $stamp) {
+                $this->redispatches[$stamp] = $configStamp;
+            }
+
+            return $this->hasSenders($inner);
         }
 
         return \array_key_exists(self::REDISPATCH_STAMP, $envelope->all()) && $this->hasSenders($envelope);

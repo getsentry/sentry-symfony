@@ -70,8 +70,11 @@ final class MonitorConfigStamp implements StampInterface
             'day' => MonitorScheduleUnit::day(),
             'week' => MonitorScheduleUnit::week(),
         ];
-        $unit = $units[$this->config['unit'] ?? ''] ?? null;
+        $unit = $this->config['unit'] ?? null;
+        if (!\is_string($unit) || !isset($units[$unit])) {
+            return null;
+        }
 
-        return null !== $unit ? new MonitorConfig(MonitorSchedule::interval($value, $unit)) : null;
+        return new MonitorConfig(MonitorSchedule::interval($value, $units[$unit]));
     }
 }
