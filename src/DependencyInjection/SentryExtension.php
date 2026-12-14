@@ -17,6 +17,7 @@ use Sentry\SentryBundle\EventListener\ConsoleListener;
 use Sentry\SentryBundle\EventListener\ErrorListener;
 use Sentry\SentryBundle\EventListener\LoginListener;
 use Sentry\SentryBundle\EventListener\MessengerListener;
+use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\EventListener\TracingConsoleListener;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
@@ -39,6 +40,7 @@ use Symfony\Component\DependencyInjection\Loader;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpKernel\DependencyInjection\ConfigurableExtension;
+use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
 final class SentryExtension extends ConfigurableExtension
@@ -92,11 +94,16 @@ final class SentryExtension extends ConfigurableExtension
         $messengerConfig = $mergedConfig['messenger'];
 
         $this->registerMessengerListenerConfiguration($container, $messengerConfig);
-        $this->registerTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerDbalTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerTwigTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerCacheTracingConfiguration($container, $mergedConfig['tracing']);
-        $this->registerHttpClientTracingConfiguration($container, $mergedConfig['tracing']);
+        $this->registerSchedulerListenerConfiguration($container, $mergedConfig);
+
+        /** @var array<string, mixed> $tracingConfig */
+        $tracingConfig = $mergedConfig['tracing'];
+
+        $this->registerTracingConfiguration($container, $tracingConfig);
+        $this->registerDbalTracingConfiguration($container, $tracingConfig);
+        $this->registerTwigTracingConfiguration($container, $tracingConfig);
+        $this->registerCacheTracingConfiguration($container, $tracingConfig);
+        $this->registerHttpClientTracingConfiguration($container, $tracingConfig);
 
         if (!interface_exists(TokenStorageInterface::class)) {
             $container->removeDefinition(LoginListener::class);
@@ -138,10 +145,27 @@ final class SentryExtension extends ConfigurableExtension
      */
     private function registerConfiguration(ContainerBuilder $container, array $config): void
     {
+        /** @var array<string, mixed> $options */
         $options = $config['options'];
 
         if (\array_key_exists('dsn', $config)) {
             $options['dsn'] = $config['dsn'];
+        }
+
+        if (\is_array($options) && [] === ($options['prefixes'] ?? [])) {
+            $includePath = (new Definition('array'))
+                ->setFactory('explode')
+                ->setArguments([
+                    (new Definition('string'))->setFactory('constant')->setArguments(['PATH_SEPARATOR']),
+                    (new Definition('string'))->setFactory('get_include_path'),
+                ]);
+
+            $options['prefixes'] = (new Definition('array'))
+                ->setFactory('array_merge')
+                ->setArguments([
+                    ['%kernel.project_dir%'],
+                    (new Definition('array'))->setFactory('array_filter')->setArguments([$includePath]),
+                ]);
         }
 
         if (!$container->hasParameter('kernel.build_dir')) {
@@ -301,6 +325,27 @@ final class SentryExtension extends ConfigurableExtension
     }
 
     /**
+     * @param array<string, mixed> $mergedConfig
+     */
+    private function registerSchedulerListenerConfiguration(ContainerBuilder $container, array $mergedConfig): void
+    {
+        /** @var array{enabled: bool, excluded_messages: string[]} $config */
+        $config = $mergedConfig['scheduler'];
+
+        if (!$this->isConfigEnabled($container, $config)) {
+            $container->removeDefinition(SchedulerListener::class);
+
+            return;
+        }
+
+        if (!class_exists(PreRunEvent::class)) {
+            throw new \LogicException('Scheduler cron monitoring cannot be enabled because the symfony/scheduler Composer package (6.4 or newer) is not installed.');
+        }
+
+        $container->getDefinition(SchedulerListener::class)->setArgument(2, $config['excluded_messages']);
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     private function registerTracingConfiguration(ContainerBuilder $container, array $config): void
@@ -434,7 +479,10 @@ final class SentryExtension extends ConfigurableExtension
             return new Reference($value);
         }, $integrations);
 
-        $integrations = $this->configureRequestIntegration($integrations, $config['options']['default_integrations'] ?? true);
+        /** @var array{default_integrations?: bool} $options */
+        $options = $config['options'];
+
+        $integrations = $this->configureRequestIntegration($integrations, $options['default_integrations'] ?? true);
 
         return $integrations;
     }

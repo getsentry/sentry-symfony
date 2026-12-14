@@ -70,7 +70,7 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                         ->booleanNode('default_integrations')->end()
                         ->arrayNode('prefixes')
-                            ->defaultValue(array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))))
+                            ->info('The prefixes to strip from the file paths of stack frames. If empty or not set, defaults to the project directory followed by the entries of the PHP include path.')
                             ->scalarPrototype()->end()
                         ->end()
                         ->floatNode('sample_rate')
@@ -240,6 +240,7 @@ final class Configuration implements ConfigurationInterface
             ->end();
 
         $this->addMessengerSection($rootNode);
+        $this->addSchedulerSection($rootNode);
         $this->addDistributedTracingSection($rootNode);
 
         return $treeBuilder;
@@ -362,6 +363,36 @@ final class Configuration implements ConfigurationInterface
                         ->booleanNode('capture_soft_fails')->defaultTrue()->end()
                         ->booleanNode('isolate_breadcrumbs_by_message')->defaultFalse()->end()
                         ->booleanNode('isolate_context_by_message')->defaultFalse()->end()
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    /**
+     * @phpstan-param ArrayNodeDefinition<NodeParentInterface|null> $rootNode
+     */
+    private function addSchedulerSection(ArrayNodeDefinition $rootNode): void
+    {
+        // @phpstan-ignore-next-line
+        $rootNode
+            ->children()
+                ->arrayNode('scheduler')
+                    ->info('Sends cron check-ins for every recurring message of the Symfony Scheduler.')
+                    ->canBeEnabled()
+                    ->fixXmlConfig('excluded_message')
+                    ->children()
+                        ->arrayNode('excluded_messages')
+                            ->info('Message classes, commands, service calls or monitor slugs that are not monitored. Values wrapped in slashes are regular expressions.')
+                            ->scalarPrototype()
+                                ->cannotBeEmpty()
+                                ->validate()
+                                    ->ifTrue(static function ($value): bool {
+                                        return !\is_string($value);
+                                    })
+                                    ->thenInvalid('Expected a string, but got %s.')
+                                ->end()
+                            ->end()
+                        ->end()
                     ->end()
                 ->end()
             ->end();
