@@ -323,6 +323,18 @@ final class ConfigurationTest extends TestCase
         $this->assertNull($config['options']['log_flush_threshold']);
     }
 
+    public function testMaxValueLengthCanBeResetToNull(): void
+    {
+        $processor = new Processor();
+        $config = $processor->processConfiguration(new Configuration(), [
+            ['options' => ['max_value_length' => 255]],
+            ['options' => ['max_value_length' => null]],
+        ]);
+
+        $this->assertIsArray($config['options']);
+        $this->assertNull($config['options']['max_value_length']);
+    }
+
     /**
      * @param mixed   $value
      * @param mixed[] $expected
@@ -624,7 +636,6 @@ final class ConfigurationTest extends TestCase
         yield ['attach_metric_code_locations', true];
         yield ['spotlight_url', 'http://localhost:8969'];
         yield ['before_send_metrics', 'App\\Sentry\\BeforeSendMetricsCallback'];
-        yield ['max_value_length', 255];
     }
 
     public function testTopLevelLoggerOptionIsRejected(): void

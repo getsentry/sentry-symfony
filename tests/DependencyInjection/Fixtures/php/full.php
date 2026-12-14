@@ -45,6 +45,7 @@ $container->loadFromExtension('sentry', [
         'error_types' => \E_ALL,
         'max_breadcrumbs' => 1,
         'max_breadth' => 500,
+        'max_value_length' => 255,
         'send_client_reports' => true,
         'before_breadcrumb' => 'App\\Sentry\\BeforeBreadcrumbCallback',
         'in_app_exclude' => ['%kernel.cache_dir%'],

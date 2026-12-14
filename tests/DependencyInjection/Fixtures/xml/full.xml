@@ -33,6 +33,7 @@
                         error-types="E_ALL"
                         max-breadcrumbs="1"
                         max-breadth="500"
+                        max-value-length="255"
                         send-client-reports="true"
                         before-breadcrumb="App\Sentry\BeforeBreadcrumbCallback"
                         transport="App\Sentry\Transport"

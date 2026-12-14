@@ -59,6 +59,7 @@
         <xsd:attribute name="error-types" type="xsd:string" />
         <xsd:attribute name="max-breadcrumbs" type="xsd:integer" />
         <xsd:attribute name="max-breadth" type="xsd:integer" />
+        <xsd:attribute name="max-value-length" type="xsd:integer" />
         <xsd:attribute name="send-client-reports" type="xsd:boolean" />
         <xsd:attribute name="before-breadcrumb" type="xsd:string" />
         <xsd:attribute name="transport" type="xsd:string" />
