@@ -7,6 +7,7 @@ namespace Sentry\SentryBundle\Tracing\HttpClient;
 use GuzzleHttp\Psr7\Uri;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
+use Sentry\DataCollection\HttpBodyCollector;
 use Sentry\DataCollection\HttpMessageType;
 use Sentry\DataCollection\HttpSpanDataCollector;
 use Sentry\DataCollection\HttpUrlCollector;
@@ -113,6 +114,8 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
 
         $context->setData($contextData);
 
+        $observedJson = null;
+        $jsonBodyLimit = null;
         $childSpan = $span->startChild($context);
 
         if ($childSpan->getSampled()) {
@@ -120,20 +123,21 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             $requestHeaders = self::normalizeHeaders($headers) + $this->defaultHeaders;
             $type = HttpMessageType::outgoingRequest();
 
-            if (isset($options['json'])) {
-                $body = json_encode($options['json']);
-                $contentType = 'application/json';
-            } else {
-                // Bodies given as closures, resources or iterables are skipped by the collector without being read
-                $body = $options['body'] ?? null;
-                $contentType = $requestHeaders['content-type'][0] ?? '';
-            }
-
             $childSpan->setData(
                 HttpSpanDataCollector::collectHeaders($sdkOptions, $type, $requestHeaders)
                 + HttpSpanDataCollector::collectCookieHeaders($sdkOptions, $type, $requestHeaders['cookie'] ?? [])
-                + HttpSpanDataCollector::collectBody($sdkOptions, $type, $body, $contentType)
             );
+
+            if (!isset($options['json'])) {
+                // Bodies given as closures, resources or iterables are skipped by the collector without being read
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, $type, $options['body'] ?? null, $requestHeaders['content-type'][0] ?? ''));
+            } elseif (null !== ($jsonBodyLimit = self::getJsonBodyLimit($sdkOptions, $type))) {
+                // Wrap JsonSerializable values so the HTTP client serializes them once while recording the output for the span
+                $observedJson = JsonSerializationObserver::wrap($options['json'], $jsonBodyLimit);
+                if (null !== $observedJson) {
+                    $options['json'] = $observedJson;
+                }
+            }
         }
 
         if (self::shouldAttachTracingHeaders($sdkOptions, $uri)) {
@@ -143,7 +147,16 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
 
         $options['headers'] = $headers;
 
-        return new TraceableResponse($this->client, $this->client->request($method, $url, $options), $childSpan, $childSpan->getSampled() ? $sdkOptions : null);
+        $response = $this->client->request($method, $url, $options);
+        if (null !== $observedJson && null !== $jsonBodyLimit) {
+            // Collect the JSON body only after the HTTP client has validated and serialized the request
+            $body = JsonSerializationObserver::encode($observedJson, $jsonBodyLimit);
+            if (null !== $body) {
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, HttpMessageType::outgoingRequest(), $body, 'application/json'));
+            }
+        }
+
+        return new TraceableResponse($this->client, $response, $childSpan, $childSpan->getSampled() ? $sdkOptions : null);
     }
 
     /**
@@ -224,6 +237,24 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         }
 
         return $normalizedHeaders;
+    }
+
+    private static function getJsonBodyLimit(Options $sdkOptions, HttpMessageType $type): ?int
+    {
+        if (!$sdkOptions->getDataCollection()->shouldCollectHttpBody($type)) {
+            return null;
+        }
+
+        switch ($sdkOptions->getMaxRequestBodySize()) {
+            case 'never':
+                return null;
+            case 'small':
+                return 1000;
+            case 'medium':
+                return 10000;
+            default:
+                return HttpBodyCollector::MAX_HTTP_BODY_LENGTH;
+        }
     }
 
     private static function shouldAttachTracingHeaders(Options $sdkOptions, Uri $uri): bool

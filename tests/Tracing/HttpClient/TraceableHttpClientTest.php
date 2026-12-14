@@ -12,6 +12,7 @@ use Sentry\ClientInterface;
 use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentryBundle\Sentry;
+use Sentry\SentryBundle\Tests\Tracing\HttpClient\Fixtures\BackedEnumFixture;
 use Sentry\SentryBundle\Tracing\HttpClient\AbstractTraceableResponse;
 use Sentry\SentryBundle\Tracing\HttpClient\TraceableHttpClient;
 use Sentry\SentrySdk;
@@ -368,20 +369,63 @@ final class TraceableHttpClientTest extends TestCase
             '{"username":"jane","password":"[Filtered]"}',
         ];
 
+        yield 'The size limit applies before redaction shortens the JSON body' => [
+            new Options(['max_request_body_size' => 'small']),
+            ['json' => ['password' => str_repeat('a', 1001)]],
+            null,
+        ];
+
+        yield 'A JSON string is not interpreted as an object' => [
+            new Options(),
+            ['json' => '{"name":"jane"}'],
+            '[Filtered]',
+        ];
+
         yield 'The body of the json option is encoded like the HTTP client does' => [
+            new Options(['data_collection' => []]),
+            ['json' => new CountingJsonPayload()],
+            '{"token":"[Filtered]","page":1}',
+        ];
+
+        yield 'A plain DTO object in the json option is collected and filtered' => [
+            new Options(['data_collection' => []]),
+            [
+                'json' => new class {
+                    /**
+                     * @var string
+                     */
+                    public $username = 'jane';
+
+                    /**
+                     * @var string
+                     */
+                    public $password = 'secret';
+                },
+            ],
+            '{"username":"jane","password":"[Filtered]"}',
+        ];
+
+        yield 'A stdClass containing a JsonSerializable in the json option is collected and filtered' => [
+            new Options(['data_collection' => []]),
+            ['json' => (object) ['payload' => new CountingJsonPayload(), 'username' => 'jane']],
+            '{"payload":{"token":"[Filtered]","page":1},"username":"jane"}',
+        ];
+
+        yield 'A JsonSerializable returning null is collected as filtered' => [
             new Options(['data_collection' => []]),
             [
                 'json' => new class implements \JsonSerializable {
                     /**
-                     * @return array<string, mixed>
+                     * @return mixed
                      */
-                    public function jsonSerialize(): array
+                    #[\ReturnTypeWillChange]
+                    public function jsonSerialize()
                     {
-                        return ['token' => 'secret', 'page' => 1];
+                        return null;
                     }
                 },
             ],
-            '{"token":"[Filtered]","page":1}',
+            '[Filtered]',
         ];
 
         yield 'A body given as a string is decoded based on its content type' => [
@@ -423,6 +467,245 @@ final class TraceableHttpClientTest extends TestCase
             ['json' => ['username' => 'jane']],
             null,
         ];
+    }
+
+    /**
+     * @dataProvider jsonSerializationDataProvider
+     */
+    public function testJsonSerializationIsLeftToTheHttpClient(bool $nested, bool $collect): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient($collect ? [] : ['max_request_body_size' => 'never']));
+
+        $value = new CountingJsonPayload();
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $nested ? [$value] : $value])->getContent();
+
+        $this->assertSame(1, $value->calls);
+        $this->assertSame($nested ? '[{"token":"secret","page":1}]' : '{"token":"secret","page":1}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $data = $transaction->getSpanRecorder()->getSpans()[1]->getData();
+        $expected = $nested ? '[{"token":"[Filtered]","page":1}]' : '{"token":"[Filtered]","page":1}';
+        $this->assertSame($collect ? $expected : null, $data['http.request.body.data'] ?? null);
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public static function jsonSerializationDataProvider(): \Generator
+    {
+        yield 'top-level serializer' => [false, true];
+        yield 'nested serializer' => [true, true];
+        yield 'collection disabled' => [false, false];
+    }
+
+    public function testJsonSerializerIsNotInvokedIfTheClientIgnoresIt(): void
+    {
+        $this->sentry->method('getSpan')->willReturn(new Transaction(TransactionContext::make()->setSampled(true)));
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+        $value = new CountingJsonPayload();
+        $response = $this->createMock(ResponseInterface::class);
+        $response->method('getInfo')->willReturnMap([['http_code', 200]]);
+        $this->decoratedHttpClient->expects($this->once())->method('request')->willReturn($response);
+
+        $this->httpClient->request('POST', 'https://www.example.com/', ['json' => $value])->getContent();
+
+        $this->assertSame(0, $value->calls);
+    }
+
+    public function testJsonSerializerResultIsObservedOnceForTheSpan(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $child = $this->createMock(\JsonSerializable::class);
+        $child->expects($this->once())->method('jsonSerialize')->willReturn('secret');
+        $parent = $this->createMock(\JsonSerializable::class);
+        $parent->expects($this->once())->method('jsonSerialize')->willReturn(['token' => $child, 'page' => 1]);
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $parent])->getContent();
+
+        $this->assertSame('{"token":"secret","page":1}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertSame('{"token":"[Filtered]","page":1}', $transaction->getSpanRecorder()->getSpans()[1]->getData()['http.request.body.data'] ?? null);
+    }
+
+    public function testJsonSerializerInsidePlainObjectIsNotSerializedAgainForTheSpan(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $child = $this->createMock(\JsonSerializable::class);
+        $child->expects($this->once())->method('jsonSerialize')->willReturn('value');
+        $wrapper = new class($child) {
+            /**
+             * @var \JsonSerializable
+             */
+            public $child;
+
+            public function __construct(\JsonSerializable $child)
+            {
+                $this->child = $child;
+            }
+        };
+
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $wrapper])->getContent();
+
+        $this->assertSame('{"child":"value"}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertArrayNotHasKey('http.request.body.data', $transaction->getSpanRecorder()->getSpans()[1]->getData());
+    }
+
+    public function testSelfReturningUserlandJsonSerializerIsSerializedOnceAndCollected(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $payload = new class implements \JsonSerializable {
+            /**
+             * @var int
+             */
+            public $calls = 0;
+
+            /**
+             * @var string
+             */
+            public $password = 'secret';
+
+            /**
+             * @return $this
+             */
+            #[\ReturnTypeWillChange]
+            public function jsonSerialize()
+            {
+                ++$this->calls;
+
+                return $this;
+            }
+        };
+
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $payload])->getContent();
+
+        $this->assertSame(1, $payload->calls);
+        $this->assertSame('{"calls":1,"password":"secret"}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertSame('{"calls":1,"password":"[Filtered]"}', $transaction->getSpanRecorder()->getSpans()[1]->getData()['http.request.body.data'] ?? null);
+    }
+
+    public function testSelfReturningInternalJsonSerializerDoesNotCorruptRequestBody(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $payload = new class(['token' => 'secret']) extends \ArrayObject implements \JsonSerializable {
+            /**
+             * @return $this
+             */
+            #[\ReturnTypeWillChange]
+            public function jsonSerialize()
+            {
+                return $this;
+            }
+        };
+
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $payload])->getContent();
+
+        $this->assertSame('{"token":"secret"}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertArrayNotHasKey('http.request.body.data', $transaction->getSpanRecorder()->getSpans()[1]->getData());
+    }
+
+    public function testJsonWithBackedEnumIsCollectedAndFiltered(): void
+    {
+        if (\PHP_VERSION_ID < 80100) {
+            self::markTestSkipped('Backed enums require PHP 8.1+.');
+        }
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', [
+            'json' => ['status' => BackedEnumFixture::Active, 'password' => 'secret'],
+        ])->getContent();
+
+        $this->assertSame('{"status":"active","password":"secret"}', $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertSame('{"status":"active","password":"[Filtered]"}', $transaction->getSpanRecorder()->getSpans()[1]->getData()['http.request.body.data'] ?? null);
+    }
+
+    public function testOversizedJsonArrayRespectsMaxRequestBodySizeBudget(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient(['max_request_body_size' => 'small']));
+
+        $payload = array_fill(0, 501, 0);
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $payload])->getContent();
+
+        $this->assertSame(json_encode($payload), $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertArrayNotHasKey('http.request.body.data', $transaction->getSpanRecorder()->getSpans()[1]->getData());
+    }
+
+    public function testRecursiveJsonArrayIsDelegatedToTheHttpClient(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $payload = [];
+        $payload['self'] = &$payload;
+        $client = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry);
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        $client->request('POST', 'https://www.example.com/', ['json' => $payload]);
+    }
+
+    public function testJsonSerializerReturningOversizedArrayRespectsBudget(): void
+    {
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient(['max_request_body_size' => 'small']));
+
+        $items = array_fill(0, 501, 0);
+        $payload = $this->createMock(\JsonSerializable::class);
+        $payload->expects($this->once())->method('jsonSerialize')->willReturn($items);
+
+        $response = new MockResponse();
+        $client = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $client->request('POST', 'https://www.example.com/', ['json' => $payload])->getContent();
+
+        $this->assertSame(json_encode($items), $response->getRequestOptions()['body']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertArrayNotHasKey('http.request.body.data', $transaction->getSpanRecorder()->getSpans()[1]->getData());
     }
 
     public function testRequestDoesNotContainTracingHeaders(): void
