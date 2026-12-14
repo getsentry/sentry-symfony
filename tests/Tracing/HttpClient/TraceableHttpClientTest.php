@@ -377,6 +377,24 @@ final class TraceableHttpClientTest extends TestCase
             '{"username":"jane","password":"[Filtered]"}',
         ];
 
+        yield 'The size limit applies before redaction shortens the JSON body' => [
+            new Options(['data_collection' => [], 'max_request_body_size' => 'small']),
+            ['json' => ['password' => str_repeat('a', 1001)]],
+            null,
+        ];
+
+        yield 'The size limit accounts for Symfony JSON hex escaping' => [
+            new Options(['data_collection' => [], 'max_request_body_size' => 'small']),
+            ['json' => ['html' => str_repeat('<', 200)]],
+            null,
+        ];
+
+        yield 'A JSON string is not interpreted as an object' => [
+            new Options(['data_collection' => []]),
+            ['json' => '{"name":"jane"}'],
+            '[Filtered]',
+        ];
+
         yield 'The body of the json option is encoded like the HTTP client does' => [
             new Options(['data_collection' => []]),
             [
@@ -432,6 +450,67 @@ final class TraceableHttpClientTest extends TestCase
             ['json' => ['username' => 'jane']],
             null,
         ];
+    }
+
+    /**
+     * @dataProvider jsonNotEncodedWhenCollectionDisabledDataProvider
+     */
+    public function testJsonIsNotEncodedWhenBodyCollectionIsDisabled(Options $options): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn($options);
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+
+        $this->hub->method('getSpan')->willReturn($transaction);
+        $this->hub->method('getClient')->willReturn($client);
+
+        $payload = $this->createMock(\JsonSerializable::class);
+        $payload->expects($this->never())->method('jsonSerialize');
+
+        $response = $this->createMock(ResponseInterface::class);
+        $response->method('getInfo')->willReturnMap([['http_code', 200]]);
+        $this->decoratedHttpClient->expects($this->once())->method('request')->willReturn($response);
+
+        $this->httpClient->request('POST', 'https://www.example.com/', ['json' => $payload])->getContent();
+
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertArrayNotHasKey('http.request.body.data', $transaction->getSpanRecorder()->getSpans()[1]->getData());
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public function jsonNotEncodedWhenCollectionDisabledDataProvider(): \Generator
+    {
+        yield 'max_request_body_size is never' => [new Options(['data_collection' => [], 'max_request_body_size' => 'never'])];
+        yield 'outgoing request bodies disabled' => [new Options(['data_collection' => ['http_bodies' => ['incomingResponse']]])];
+        yield 'legacy mode' => [new Options(['send_default_pii' => true])];
+    }
+
+    public function testJsonIsNotEncodedBeforeTheHttpClientValidatesTheRequest(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['data_collection' => []]));
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+
+        $this->hub->method('getSpan')->willReturn($transaction);
+        $this->hub->method('getClient')->willReturn($client);
+
+        $payload = $this->createMock(\JsonSerializable::class);
+        $payload->expects($this->never())->method('jsonSerialize');
+
+        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub);
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        $httpClient->request('POST', 'https://www.example.com/', [
+            'json' => $payload,
+            'body' => 'conflict',
+        ]);
     }
 
     public function testRequestDoesNotContainTracingHeaders(): void
