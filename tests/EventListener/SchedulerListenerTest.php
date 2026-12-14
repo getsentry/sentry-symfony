@@ -13,6 +13,7 @@ use Sentry\ClientInterface;
 use Sentry\MonitorConfig;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
+use Sentry\SentryBundle\Scheduler\MonitorConfigStamp;
 use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\SendDailyReportMessage;
 use Sentry\State\HubInterface;
@@ -21,6 +22,7 @@ use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -28,9 +30,11 @@ use Symfony\Component\Messenger\Message\RedispatchMessage;
 use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Stamp\SentToFailureTransportStamp;
+use Symfony\Component\Messenger\Stamp\SerializerStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Messenger\Transport\Sender\SendersLocator;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
+use Symfony\Component\Messenger\Transport\Serialization\Serializer;
 use Symfony\Component\Messenger\Transport\Sync\SyncTransport;
 use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
@@ -1201,42 +1205,106 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame(['default-app-other', 'default-app-other'], array_column($this->checkIns, 'slug'));
     }
 
-    public function testScheduleIsFetchedOncePerProvider(): void
+    public function testRedispatchKeepsTheIntervalAndSerializerOptionsWithoutBuildingASchedule(): void
     {
         $calls = 0;
-        $this->scheduleProvider = $this->createScheduleProvider($calls);
-        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
-
-        for ($i = 0; $i < 3; ++$i) {
-            $this->consume($this->getScheduledEnvelope());
+        $queued = $this->receiveRedispatchMessage($calls);
+        $message = $queued->getMessage();
+        if ($message instanceof RedispatchMessage) {
+            $queued = $message->envelope;
+            $this->assertInstanceOf(Envelope::class, $queued);
         }
 
-        $this->assertSame(1, $calls);
-        $this->assertCount(6, $this->checkIns);
+        $send = new SendMessageToTransportsEvent($queued, []);
+        $this->dispatcher->dispatch($send);
+        $envelope = $send->getEnvelope()->with(new SerializerStamp(['groups' => ['report']]));
+        $serializer = new PhpSerializer();
+        $queued = $serializer->decode($serializer->encode($envelope));
+        $this->assertCount(1, $queued->all(MonitorConfigStamp::class));
+        $this->assertCount(1, $queued->all(SerializerStamp::class));
+        $options = $queued->last(SerializerStamp::class);
+        $this->assertNotNull($options);
+        $this->assertSame(['report'], $options->getContext()['groups']);
+        $this->assertSame([], $this->checkIns);
+        $this->assertSame(0, $calls);
+
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($queued, new \RuntimeException(), 'async');
+        $this->consume($queued->with(new RedeliveryStamp(1)), null, 'async');
+
+        $this->assertSame(0, $calls);
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::error(), CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
+        $config = $this->checkIns[0]['monitor_config'];
+        $this->assertNotNull($config);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $config->getSchedule()->toArray());
+
+        $this->setListener(new SchedulerListener($this->hub, null, [SendDailyReportMessage::class]));
+        $this->consume($queued, null, 'async');
+        $this->assertCount(4, $this->checkIns);
     }
 
-    public function testScheduleIsFetchedAgainWhenTheMessageIsMissing(): void
+    public function testRetryOfFailedForwardingKeepsTheConfigOnTheInnerEnvelope(): void
+    {
+        if (class_exists('Symfony\Component\Messenger\Stamp\RedispatchStamp')) {
+            $this->markTestSkipped('Symfony 8.2 forwards the envelope directly.');
+        }
+
+        $calls = 0;
+        $received = $this->receiveRedispatchMessage($calls);
+
+        // A failed send queues the outer RedispatchMessage. A fresh worker retries the send.
+        $serializer = new PhpSerializer();
+        $failed = $serializer->decode($serializer->encode($received));
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->dispatcher->dispatch(new WorkerMessageReceivedEvent($failed, 'failed'));
+        $wrapper = $failed->getMessage();
+        $this->assertInstanceOf(RedispatchMessage::class, $wrapper);
+        $this->assertInstanceOf(Envelope::class, $wrapper->envelope);
+        $send = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($send);
+
+        $this->assertSame([], $this->checkIns);
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($serializer->decode($serializer->encode($send->getEnvelope())), null, 'async');
+        $this->assertSame(0, $calls);
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
+    }
+
+    public function testMonitorConfigStampSurvivesSymfonySerialization(): void
+    {
+        if (!class_exists(\Symfony\Component\Serializer\Serializer::class)) {
+            $this->markTestSkipped('This test requires the "symfony/serializer" Composer package.');
+        }
+
+        $schedule = ['type' => 'interval', 'value' => 1, 'unit' => 'hour'];
+        $stamp = new MonitorConfigStamp($schedule + ['id' => 'abc123', 'slug' => 'report']);
+        $envelope = new Envelope(new SendDailyReportMessage(), [$stamp]);
+
+        foreach (['json', 'xml'] as $format) {
+            $serializer = new Serializer(null, $format);
+            $decoded = $serializer->decode($serializer->encode($envelope))->last(MonitorConfigStamp::class);
+            $this->assertNotNull($decoded);
+            $config = $decoded->toMonitorConfig('abc123', 'report');
+            $this->assertNotNull($config);
+            $this->assertSame($schedule, $config->getSchedule()->toArray());
+            $this->assertNull($decoded->toMonitorConfig('different', 'report'));
+            $this->assertNull($decoded->toMonitorConfig('abc123', 'different'));
+        }
+    }
+
+    public function testOldQueuedMessagesAndRetriesDoNotBuildASchedule(): void
     {
         $calls = 0;
         $this->scheduleProvider = $this->createScheduleProvider($calls);
-        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
+        $message = new SendDailyReportMessage();
+        $removed = RecurringMessage::every('1 minute', $message);
+        $queued = new Envelope($message, [new ScheduledStamp($this->createContext($removed))]);
 
-        $this->consume($this->getScheduledEnvelope());
-        $this->schedule->add(RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:other')));
+        $this->consume($queued, new \RuntimeException(), 'async');
+        $this->consume($queued->with(new RedeliveryStamp(1)), null, 'async');
 
-        foreach ($this->getScheduledEnvelopes() as $envelope) {
-            $this->consume($envelope);
-        }
-
-        $this->assertSame(2, $calls);
-        $this->assertSame([
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-app-other',
-            'default-app-other',
-        ], array_column($this->checkIns, 'slug'));
+        $this->assertSame(0, $calls);
+        $this->assertSame([], $this->checkIns);
     }
 
     public function testMessageMissingFromTheScheduleIsNotReported(): void
@@ -1246,6 +1314,20 @@ final class SchedulerListenerTest extends TestCase
         $this->consume(new Envelope(new SendDailyReportMessage(), [new ScheduledStamp($this->createContext($recurringMessage))]));
 
         $this->assertSame([], $this->checkIns);
+    }
+
+    private function receiveRedispatchMessage(int &$calls): Envelope
+    {
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $message = new RedispatchMessage(new SendDailyReportMessage(), 'async');
+        $this->schedule->add(RecurringMessage::every('1 hour', $message, '2026-01-01 00:00 UTC'));
+        $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
+        $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
+        $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
+        $this->dispatcher->dispatch($received);
+
+        return $received->getEnvelope();
     }
 
     /**
@@ -1286,6 +1368,7 @@ final class SchedulerListenerTest extends TestCase
         if (null !== $this->listener) {
             $this->dispatcher->removeListener(PreRunEvent::class, [$this->listener, 'handlePreRunEvent']);
             $this->dispatcher->removeListener(WorkerMessageReceivedEvent::class, [$this->listener, 'handleWorkerMessageReceivedEvent']);
+            $this->dispatcher->removeListener(SendMessageToTransportsEvent::class, [$this->listener, 'handleSendMessageToTransportsEvent']);
             $this->dispatcher->removeListener(PostRunEvent::class, [$this->listener, 'handlePostRunEvent']);
             $this->dispatcher->removeListener(FailureEvent::class, [$this->listener, 'handleFailureEvent']);
         }
@@ -1294,6 +1377,7 @@ final class SchedulerListenerTest extends TestCase
         $this->listener = $listener;
         $this->dispatcher->addListener(PreRunEvent::class, [$listener, 'handlePreRunEvent']);
         $this->dispatcher->addListener(WorkerMessageReceivedEvent::class, [$listener, 'handleWorkerMessageReceivedEvent'], -1024);
+        $this->dispatcher->addListener(SendMessageToTransportsEvent::class, [$listener, 'handleSendMessageToTransportsEvent']);
         $this->dispatcher->addListener(PostRunEvent::class, [$listener, 'handlePostRunEvent']);
         $this->dispatcher->addListener(FailureEvent::class, [$listener, 'handleFailureEvent']);
     }
