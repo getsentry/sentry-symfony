@@ -34,6 +34,7 @@ use function Sentry\captureEvent;
 use function Sentry\captureException;
 use function Sentry\captureLastError;
 use function Sentry\captureMessage;
+use function Sentry\configureIsolationScope;
 use function Sentry\continueTrace;
 use function Sentry\getBaggage;
 use function Sentry\getOtlpTracesEndpointUrl;
@@ -155,7 +156,7 @@ class Sentry
      */
     public function configureIsolationScope(callable $callback): void
     {
-        $callback(SentrySdk::getIsolationScope());
+        configureIsolationScope($callback);
     }
 
     /**
