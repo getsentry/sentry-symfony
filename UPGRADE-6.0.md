@@ -131,9 +131,10 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 - Removed the `sentry.options.enable_tracing` option. Use the `sentry.options.traces_sample_rate` or `sentry.options.traces_sampler` options instead.
 - Removed the `sentry.options.attach_metric_code_locations` option.
 - Removed the `sentry.options.before_send_metrics` option. Use the `sentry.options.before_send_metric` option to filter the metrics sent with `\Sentry\metrics()`.
-- Removed the `sentry.options.max_value_length` option, as the PHP SDK no longer truncates the data of the events.
 - Removed the `sentry.options.spotlight_url` option. Set the URL of the Spotlight sidecar as value of the `sentry.options.spotlight` option instead, which now accepts a boolean or a URL. A URL with a path is used as it is, `/stream` is only appended to a URL without a path such as `http://localhost:8969`.
 - Removed the `none` value of the `sentry.options.max_request_body_size` option. Use `never` instead.
+
+- The `sentry.options.max_value_length` option now defaults to `null`, so the SDK no longer truncates serialized string values by default. Set it to `1024` to keep the previous limit or to another positive integer to choose a different limit.
 
 - The `sentry.options.trace_ignore_status_codes` option now defaults to `[404]`, so the transactions of requests that end in a `404` response are no longer sent. This also covers matched routes that respond with a 404, for example when a controller throws a `NotFoundHttpException`. Set the option to an empty list to keep sending them:
 

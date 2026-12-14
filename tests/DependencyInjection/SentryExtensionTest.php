@@ -411,6 +411,7 @@ abstract class SentryExtensionTest extends TestCase
             'error_types' => \E_ALL,
             'max_breadcrumbs' => 1,
             'max_breadth' => 500,
+            'max_value_length' => 255,
             'send_client_reports' => true,
             'before_breadcrumb' => new Reference('App\\Sentry\\BeforeBreadcrumbCallback'),
             'in_app_exclude' => [$container->getParameter('kernel.cache_dir')],
