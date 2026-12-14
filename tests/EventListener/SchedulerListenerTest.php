@@ -13,6 +13,7 @@ use Sentry\ClientInterface;
 use Sentry\MonitorConfig;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
+use Sentry\SentryBundle\Scheduler\MonitorConfigStamp;
 use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\SendDailyReportMessage;
 use Sentry\State\HubInterface;
@@ -21,6 +22,7 @@ use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -28,9 +30,11 @@ use Symfony\Component\Messenger\Message\RedispatchMessage;
 use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Stamp\SentToFailureTransportStamp;
+use Symfony\Component\Messenger\Stamp\SerializerStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Messenger\Transport\Sender\SendersLocator;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
+use Symfony\Component\Messenger\Transport\Serialization\Serializer;
 use Symfony\Component\Messenger\Transport\Sync\SyncTransport;
 use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
@@ -1201,42 +1205,302 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame(['default-app-other', 'default-app-other'], array_column($this->checkIns, 'slug'));
     }
 
-    public function testScheduleIsFetchedOncePerProvider(): void
+    public function testRedispatchKeepsTheIntervalAndSerializerOptionsWithoutBuildingASchedule(): void
     {
         $calls = 0;
-        $this->scheduleProvider = $this->createScheduleProvider($calls);
-        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
-
-        for ($i = 0; $i < 3; ++$i) {
-            $this->consume($this->getScheduledEnvelope());
+        $queued = $this->receiveRedispatchMessage($calls);
+        $message = $queued->getMessage();
+        if ($message instanceof RedispatchMessage) {
+            $queued = $message->envelope;
+            $this->assertInstanceOf(Envelope::class, $queued);
         }
 
-        $this->assertSame(1, $calls);
-        $this->assertCount(6, $this->checkIns);
+        $send = new SendMessageToTransportsEvent($queued, []);
+        $this->dispatcher->dispatch($send);
+        $envelope = $send->getEnvelope()->with(new SerializerStamp(['groups' => ['report']]));
+        $serializer = new PhpSerializer();
+        $queued = $serializer->decode($serializer->encode($envelope));
+        $this->assertCount(1, $queued->all(MonitorConfigStamp::class));
+        $this->assertCount(1, $queued->all(SerializerStamp::class));
+        $options = $queued->last(SerializerStamp::class);
+        $this->assertNotNull($options);
+        $this->assertSame(['report'], $options->getContext()['groups']);
+        $this->assertSame([], $this->checkIns);
+        $this->assertSame(0, $calls);
+
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($queued, new \RuntimeException(), 'async');
+        $this->consume($queued->with(new RedeliveryStamp(1)), null, 'async');
+
+        $this->assertSame(0, $calls);
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::error(), CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
+        $config = $this->checkIns[0]['monitor_config'];
+        $this->assertNotNull($config);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $config->getSchedule()->toArray());
+
+        $this->setListener(new SchedulerListener($this->hub, null, [SendDailyReportMessage::class]));
+        $this->consume($queued, null, 'async');
+        $this->assertCount(4, $this->checkIns);
     }
 
-    public function testScheduleIsFetchedAgainWhenTheMessageIsMissing(): void
+    public function testRetryOfFailedForwardingKeepsTheConfigOnTheInnerEnvelope(): void
+    {
+        if (class_exists('Symfony\Component\Messenger\Stamp\RedispatchStamp')) {
+            $this->markTestSkipped('Symfony 8.2 forwards the envelope directly.');
+        }
+
+        $calls = 0;
+        $received = $this->receiveRedispatchMessage($calls);
+
+        // A failed send queues the outer RedispatchMessage. A fresh worker retries the send.
+        $serializer = new PhpSerializer();
+        $failed = $serializer->decode($serializer->encode($received));
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->dispatcher->dispatch(new WorkerMessageReceivedEvent($failed, 'failed'));
+        $wrapper = $failed->getMessage();
+        $this->assertInstanceOf(RedispatchMessage::class, $wrapper);
+        $this->assertInstanceOf(Envelope::class, $wrapper->envelope);
+        $send = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($send);
+
+        $this->assertSame([], $this->checkIns);
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($serializer->decode($serializer->encode($send->getEnvelope())), null, 'async');
+        $this->assertSame(0, $calls);
+        $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
+    }
+
+    public function testInProcessRetryOfRedispatchSendKeepsTheConfigWithoutDuplicatingStamp(): void
+    {
+        if (class_exists('Symfony\Component\Messenger\Stamp\RedispatchStamp')) {
+            $this->markTestSkipped('Symfony 8.2 forwards the envelope directly.');
+        }
+
+        $calls = 0;
+        $received = $this->receiveRedispatchMessage($calls);
+        $wrapper = $received->getMessage();
+        $this->assertInstanceOf(RedispatchMessage::class, $wrapper);
+        $this->assertInstanceOf(Envelope::class, $wrapper->envelope);
+
+        $firstSend = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($firstSend);
+        $secondSend = new SendMessageToTransportsEvent($wrapper->envelope, []);
+        $this->dispatcher->dispatch($secondSend);
+        $thirdSend = new SendMessageToTransportsEvent($secondSend->getEnvelope(), []);
+        $this->dispatcher->dispatch($thirdSend);
+
+        $this->assertCount(1, $secondSend->getEnvelope()->all(MonitorConfigStamp::class));
+        $this->assertCount(1, $thirdSend->getEnvelope()->all(MonitorConfigStamp::class));
+        $this->assertSame(0, $calls);
+    }
+
+    public function testDirectScheduledMessageRetriedFromFailureTransportKeepsTheConfig(): void
     {
         $calls = 0;
         $this->scheduleProvider = $this->createScheduleProvider($calls);
-        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
+        $this->schedule->add(RecurringMessage::every('1 hour', new SendDailyReportMessage(), '2026-01-01 00:00 UTC'));
+        $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
+        $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
 
-        $this->consume($this->getScheduledEnvelope());
-        $this->schedule->add(RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:other')));
+        $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
+        $this->dispatcher->dispatch($received);
+        $failedEnvelope = $received->getEnvelope();
+        $this->dispatcher->dispatch(new WorkerMessageFailedEvent($failedEnvelope, 'scheduler_default', new \RuntimeException()));
 
-        foreach ($this->getScheduledEnvelopes() as $envelope) {
-            $this->consume($envelope);
+        $serializer = new PhpSerializer();
+        $queued = $serializer->decode($serializer->encode($failedEnvelope->with(
+            new SentToFailureTransportStamp('scheduler_default'),
+            new RedeliveryStamp(1)
+        )));
+
+        $this->setListener(new SchedulerListener($this->hub));
+        $this->consume($queued, null, 'failed');
+
+        $this->assertSame(0, $calls);
+        $this->assertSame([
+            CheckInStatus::inProgress(),
+            CheckInStatus::error(),
+            CheckInStatus::inProgress(),
+            CheckInStatus::ok(),
+        ], array_column($this->checkIns, 'status'));
+        $config = $this->checkIns[2]['monitor_config'];
+        $this->assertNotNull($config);
+        $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $config->getSchedule()->toArray());
+    }
+
+    /**
+     * @dataProvider monitorConfigStampDataProvider
+     *
+     * @param array<string, int|string|null>                                                        $config
+     * @param array{type: string, value: int|string, unit: string|null, timezone: string|null}|null $expected
+     */
+    public function testMonitorConfigStampToMonitorConfig(array $config, string $id, string $slug, ?array $expected): void
+    {
+        $stamp = new MonitorConfigStamp($config);
+        $monitorConfig = $stamp->toMonitorConfig($id, $slug);
+
+        if (null === $expected) {
+            $this->assertNull($monitorConfig);
+
+            return;
         }
 
-        $this->assertSame(2, $calls);
-        $this->assertSame([
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-send-daily-report-message',
-            'default-app-other',
-            'default-app-other',
-        ], array_column($this->checkIns, 'slug'));
+        $this->assertNotNull($monitorConfig);
+        $schedule = $monitorConfig->getSchedule();
+        $this->assertSame($expected['type'], $schedule->getType());
+        $this->assertSame($expected['value'], $schedule->getValue());
+        $this->assertSame($expected['unit'], null !== $schedule->getUnit() ? (string) $schedule->getUnit() : null);
+        $this->assertSame($expected['timezone'], $monitorConfig->getTimezone());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, int|string|null>, string, string, array{type: string, value: int|string, unit: string|null, timezone: string|null}|null}>
+     */
+    public function monitorConfigStampDataProvider(): iterable
+    {
+        yield 'crontab with timezone' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => 'Europe/Vienna', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => 'Europe/Vienna'],
+        ];
+        yield 'crontab without timezone' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => null],
+        ];
+        yield 'crontab with empty string timezone from xml' => [
+            ['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => '', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => null, 'timezone' => null],
+        ];
+        yield 'crontab with empty expression' => [
+            ['type' => 'crontab', 'value' => '', 'timezone' => 'UTC', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'crontab with non-string value' => [
+            ['type' => 'crontab', 'value' => 1, 'timezone' => 'UTC', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval minute' => [
+            ['type' => 'interval', 'value' => 5, 'unit' => 'minute', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 5, 'unit' => 'minute', 'timezone' => null],
+        ];
+        yield 'interval stringified int from xml' => [
+            ['type' => 'interval', 'value' => '1', 'unit' => 'hour', 'timezone' => '', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'timezone' => null],
+        ];
+        yield 'interval day' => [
+            ['type' => 'interval', 'value' => 2, 'unit' => 'day', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 2, 'unit' => 'day', 'timezone' => null],
+        ];
+        yield 'interval week' => [
+            ['type' => 'interval', 'value' => 3, 'unit' => 'week', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            ['type' => 'interval', 'value' => 3, 'unit' => 'week', 'timezone' => null],
+        ];
+        yield 'interval zero value' => [
+            ['type' => 'interval', 'value' => 0, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval negative string value' => [
+            ['type' => 'interval', 'value' => '-1', 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval non-integer value' => [
+            ['type' => 'interval', 'value' => '1.5', 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'interval unsupported unit' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'month', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'unknown schedule type' => [
+            ['type' => 'unknown', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'report',
+            null,
+        ];
+        yield 'mismatched id' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'different',
+            'report',
+            null,
+        ];
+        yield 'mismatched slug' => [
+            ['type' => 'interval', 'value' => 1, 'unit' => 'hour', 'id' => 'abc123', 'slug' => 'report'],
+            'abc123',
+            'different',
+            null,
+        ];
+    }
+
+    public function testMonitorConfigStampSurvivesSymfonySerialization(): void
+    {
+        if (!class_exists(\Symfony\Component\Serializer\Serializer::class)) {
+            $this->markTestSkipped('This test requires the "symfony/serializer" Composer package.');
+        }
+
+        $cases = [
+            [['type' => 'interval', 'value' => 1, 'unit' => 'hour'], null],
+            [['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => 'Europe/Vienna'], 'Europe/Vienna'],
+            [['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => null], null],
+        ];
+
+        foreach ($cases as [$schedule, $expectedTimezone]) {
+            $stamp = new MonitorConfigStamp($schedule + ['id' => 'abc123', 'slug' => 'report']);
+            $envelope = new Envelope(new SendDailyReportMessage(), [$stamp]);
+
+            foreach (['json', 'xml'] as $format) {
+                $serializer = new Serializer(null, $format);
+                $decoded = $serializer->decode($serializer->encode($envelope))->last(MonitorConfigStamp::class);
+                $this->assertNotNull($decoded);
+                $config = $decoded->toMonitorConfig('abc123', 'report');
+                $this->assertNotNull($config);
+                $this->assertSame($schedule['type'], $config->getSchedule()->getType());
+                $this->assertSame($schedule['value'], $config->getSchedule()->getValue());
+                $this->assertSame($expectedTimezone, $config->getTimezone());
+                $this->assertNull($decoded->toMonitorConfig('different', 'report'));
+                $this->assertNull($decoded->toMonitorConfig('abc123', 'different'));
+            }
+        }
+    }
+
+    public function testOldQueuedMessagesAndRetriesDoNotBuildASchedule(): void
+    {
+        $calls = 0;
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $message = new SendDailyReportMessage();
+        $removed = RecurringMessage::every('1 minute', $message);
+        $queued = new Envelope($message, [new ScheduledStamp($this->createContext($removed))]);
+
+        $this->consume($queued, new \RuntimeException(), 'async');
+        $this->consume($queued->with(new RedeliveryStamp(1)), null, 'async');
+
+        $this->assertSame(0, $calls);
+        $this->assertSame([], $this->checkIns);
     }
 
     public function testMessageMissingFromTheScheduleIsNotReported(): void
@@ -1246,6 +1510,20 @@ final class SchedulerListenerTest extends TestCase
         $this->consume(new Envelope(new SendDailyReportMessage(), [new ScheduledStamp($this->createContext($recurringMessage))]));
 
         $this->assertSame([], $this->checkIns);
+    }
+
+    private function receiveRedispatchMessage(int &$calls): Envelope
+    {
+        $this->scheduleProvider = $this->createScheduleProvider($calls);
+        $message = new RedispatchMessage(new SendDailyReportMessage(), 'async');
+        $this->schedule->add(RecurringMessage::every('1 hour', $message, '2026-01-01 00:00 UTC'));
+        $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
+        $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
+        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
+        $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
+        $this->dispatcher->dispatch($received);
+
+        return $received->getEnvelope();
     }
 
     /**
@@ -1286,6 +1564,7 @@ final class SchedulerListenerTest extends TestCase
         if (null !== $this->listener) {
             $this->dispatcher->removeListener(PreRunEvent::class, [$this->listener, 'handlePreRunEvent']);
             $this->dispatcher->removeListener(WorkerMessageReceivedEvent::class, [$this->listener, 'handleWorkerMessageReceivedEvent']);
+            $this->dispatcher->removeListener(SendMessageToTransportsEvent::class, [$this->listener, 'handleSendMessageToTransportsEvent']);
             $this->dispatcher->removeListener(PostRunEvent::class, [$this->listener, 'handlePostRunEvent']);
             $this->dispatcher->removeListener(FailureEvent::class, [$this->listener, 'handleFailureEvent']);
         }
@@ -1294,6 +1573,7 @@ final class SchedulerListenerTest extends TestCase
         $this->listener = $listener;
         $this->dispatcher->addListener(PreRunEvent::class, [$listener, 'handlePreRunEvent']);
         $this->dispatcher->addListener(WorkerMessageReceivedEvent::class, [$listener, 'handleWorkerMessageReceivedEvent'], -1024);
+        $this->dispatcher->addListener(SendMessageToTransportsEvent::class, [$listener, 'handleSendMessageToTransportsEvent']);
         $this->dispatcher->addListener(PostRunEvent::class, [$listener, 'handlePostRunEvent']);
         $this->dispatcher->addListener(FailureEvent::class, [$listener, 'handleFailureEvent']);
     }

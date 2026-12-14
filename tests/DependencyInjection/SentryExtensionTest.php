@@ -54,6 +54,7 @@ use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\TraceableHttpClient;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -239,6 +240,10 @@ abstract class SentryExtensionTest extends TestCase
                     'event' => WorkerMessageReceivedEvent::class,
                     'method' => 'handleWorkerMessageReceivedEvent',
                     'priority' => -1024,
+                ],
+                [
+                    'event' => SendMessageToTransportsEvent::class,
+                    'method' => 'handleSendMessageToTransportsEvent',
                 ],
                 [
                     'event' => PostRunEvent::class,

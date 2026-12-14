@@ -104,13 +104,28 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->getCheckIns(), 'status'));
     }
 
+    public function testAsyncDeliveryBeforeTheFirstSchedulerRunDoesNotRegisterCallbacks(): void
+    {
+        $this->consume(1, 'scheduler_redispatch');
+        ScheduleProvider::$callbacks = [];
+
+        $this->consume(3, 'async', 'scheduler_redispatch');
+
+        // Symfony 8.2 also dispatches the first async delivery to the schedule's own listeners.
+        $expected = class_exists('Symfony\Component\Scheduler\Trigger\SerializedTrigger') ? ['before', 'after'] : [];
+        $this->assertSame(array_merge($expected, ['before', 'after', 'before', 'after']), ScheduleProvider::$callbacks);
+        $this->assertCount(4, $this->getCheckIns());
+    }
+
     public function testRedispatchedMessageIsMonitoredWhenConsumed(): void
     {
         $this->consume(1, 'scheduler_redispatch');
 
         $this->assertSame([], $this->getCheckIns());
 
+        ScheduleProvider::$callbacks = [];
         $this->consume(1, 'async');
+        $this->assertSame(class_exists('Symfony\Component\Scheduler\Trigger\SerializedTrigger') ? ['before', 'after'] : [], ScheduleProvider::$callbacks);
 
         $checkIns = $this->getCheckIns();
 

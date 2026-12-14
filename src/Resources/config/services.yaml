@@ -94,6 +94,7 @@ services:
       - { name: kernel.event_listener, event: 'Symfony\Component\Scheduler\Event\PreRunEvent', method: handlePreRunEvent }
       # Run after the Scheduler dispatches PreRunEvent, and after the listeners of Schedule::before() on Symfony 8.2+
       - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent', method: handleWorkerMessageReceivedEvent, priority: -1024 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\SendMessageToTransportsEvent', method: handleSendMessageToTransportsEvent }
       - { name: kernel.event_listener, event: 'Symfony\Component\Scheduler\Event\PostRunEvent', method: handlePostRunEvent }
       - { name: kernel.event_listener, event: 'Symfony\Component\Scheduler\Event\FailureEvent', method: handleFailureEvent }
       - { name: kernel.reset, method: reset }
