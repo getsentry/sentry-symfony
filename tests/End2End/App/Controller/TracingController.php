@@ -65,14 +65,9 @@ class TracingController
         return new Response('Success');
     }
 
-    public function notFound(): Response
+    public function statusCode(string $statusCode): Response
     {
-        return new Response('Not Found', 404);
-    }
-
-    public function statusCodeInIgnoredRange(): Response
-    {
-        return new Response('Status Code In Ignored Range', 599);
+        return new Response('', (int) $statusCode);
     }
 
     private function createSpan(): SpanContext

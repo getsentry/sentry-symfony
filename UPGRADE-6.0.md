@@ -136,10 +136,10 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - The `sentry.options.max_value_length` option now defaults to `null`, so the SDK no longer truncates serialized string values by default. Set it to `1024` to keep the previous limit or to another positive integer to choose a different limit.
 
-- The `sentry.options.trace_ignore_status_codes` option now defaults to `[404]`, so the transactions of requests that end in a `404` response are no longer sent. This also covers matched routes that respond with a 404, for example when a controller throws a `NotFoundHttpException`. Set the option to an empty list to keep sending them:
+- The `sentry.options.trace_ignore_status_codes` option now defaults to `[301, [305, 399], [401, 404]]`, matching the PHP SDK. The SDK skips transactions for incoming requests with HTTP status `301`, `305`–`399`, or `401`–`404` (inclusive). An explicit list replaces these defaults. Set it to an empty list to keep sending transactions for all status codes.
 
   ```yaml
-  // config/packages/sentry.yaml
+  # config/packages/sentry.yaml
 
   sentry:
     options:

@@ -34,7 +34,7 @@ final class ConfigurationTest extends TestCase
                 'release' => '%env(default::SENTRY_RELEASE)%',
                 'ignore_exceptions' => [],
                 'ignore_transactions' => [],
-                'trace_ignore_status_codes' => [404],
+                'trace_ignore_status_codes' => (new Options())->getTraceIgnoreStatusCodes(),
                 'tags' => [],
                 'in_app_exclude' => [
                     '%kernel.cache_dir%',

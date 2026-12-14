@@ -397,7 +397,7 @@ abstract class SentryExtensionTest extends TestCase
             ],
             'trace_ignore_status_codes' => [
                 404,
-                403,
+                400,
             ],
             'before_send' => new Reference('App\\Sentry\\BeforeSendCallback'),
             'before_send_transaction' => new Reference('App\\Sentry\\BeforeSendTransactionCallback'),
