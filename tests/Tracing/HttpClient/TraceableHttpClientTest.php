@@ -321,6 +321,30 @@ final class TraceableHttpClientTest extends TestCase
         ];
     }
 
+    public function testRequestPreservesGeneratorHeaderValues(): void
+    {
+        $context = new TransactionContext();
+        $context->setSampled(true);
+        $transaction = new Transaction($context);
+        $transaction->initSpanRecorder();
+
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $response = new MockResponse();
+        $httpClient = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $values = (static function (): \Generator {
+            yield 0 => 'one';
+            yield 0 => 'two';
+        })();
+
+        $httpClient->request('GET', 'https://www.example.com/', ['headers' => ['X-Review' => $values]])->getContent();
+
+        $this->assertSame(['X-Review: one', 'X-Review: two'], $response->getRequestOptions()['normalized_headers']['x-review']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertSame('one, two', $transaction->getSpanRecorder()->getSpans()[1]->getData()['http.request.header.x-review']);
+    }
+
     /**
      * @param array<string, mixed> $requestOptions
      *
@@ -796,10 +820,15 @@ final class TraceableHttpClientTest extends TestCase
             ->method('getClient')
             ->willReturn($client);
 
-        $httpClient = (new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry, ['User-Agent' => 'my-app']))
-            ->withOptions(['headers' => ['User-Agent' => 'my-other-app', 'X-Api-Version' => '2']]);
+        $response = new MockResponse();
+        $versions = (static function (): \Generator {
+            yield '2';
+        })();
+        $httpClient = (new TraceableHttpClient(new MockHttpClient($response), $this->sentry, ['User-Agent' => 'my-app']))
+            ->withOptions(['headers' => ['User-Agent' => 'my-other-app', 'X-Api-Version' => $versions]]);
         $httpClient->request('GET', 'https://www.example.com/')->getContent();
 
+        $this->assertSame(['X-Api-Version: 2'], $response->getRequestOptions()['normalized_headers']['x-api-version']);
         $this->assertNotNull($transaction->getSpanRecorder());
 
         $spans = $transaction->getSpanRecorder()->getSpans();

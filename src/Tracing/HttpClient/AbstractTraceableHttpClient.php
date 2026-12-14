@@ -116,6 +116,8 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         $childSpan = $span->startChild($context);
 
         if ($childSpan->getSampled()) {
+            $headers = self::materializeHeaderValues($headers);
+
             // Headers added by the HTTP client itself, e.g. by the `auth_bearer` or `json` options, are not collected
             $requestHeaders = self::normalizeHeaders($headers) + $this->defaultHeaders;
             $type = HttpMessageType::outgoingRequest();
@@ -175,6 +177,25 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         if ($this->client instanceof LoggerAwareInterface) {
             $this->client->setLogger($logger);
         }
+    }
+
+    /**
+     * Both the HTTP client and the span collector read these values. A generator
+     * can only be read once, and its keys are irrelevant to the order of the values.
+     *
+     * @param array<array-key, mixed> $headers
+     *
+     * @return array<array-key, mixed>
+     */
+    protected static function materializeHeaderValues(array $headers): array
+    {
+        foreach ($headers as $name => $values) {
+            if (\is_string($name) && $values instanceof \Traversable && !method_exists($values, '__toString')) {
+                $headers[$name] = iterator_to_array($values, false);
+            }
+        }
+
+        return $headers;
     }
 
     /**
