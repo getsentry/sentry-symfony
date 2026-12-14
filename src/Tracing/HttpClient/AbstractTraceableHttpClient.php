@@ -121,11 +121,11 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         // The legacy options collect nothing from outgoing requests and their responses
         $shouldCollectData = $childSpan->getSampled() && !$policy->isLegacyMode();
         $shouldCollectJson = false;
+        $type = HttpMessageType::outgoingRequest();
 
         if ($shouldCollectData) {
             // Headers added by the HTTP client itself, e.g. by the `auth_bearer` or `json` options, are not collected
             $requestHeaders = self::normalizeHeaders($headers) + $this->defaultHeaders;
-            $type = HttpMessageType::outgoingRequest();
 
             $childSpan->setData(
                 HttpSpanDataCollector::collectHeaders($policy, $type, $requestHeaders)
@@ -153,7 +153,7 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             // Match Symfony's encoding for the size check before the SDK filters the body
             $body = json_encode($options['json'], \JSON_HEX_TAG | \JSON_HEX_APOS | \JSON_HEX_AMP | \JSON_HEX_QUOT | \JSON_PRESERVE_ZERO_FRACTION);
             if (false !== $body) {
-                $childSpan->setData(HttpSpanDataCollector::collectBody($policy, HttpMessageType::outgoingRequest(), $body, 'application/json'));
+                $childSpan->setData(HttpSpanDataCollector::collectBody($policy, $type, $body, 'application/json'));
             }
         }
 
