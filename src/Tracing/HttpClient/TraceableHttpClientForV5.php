@@ -14,6 +14,10 @@ final class TraceableHttpClientForV5 extends AbstractTraceableHttpClient
      */
     public function withOptions(array $options): self
     {
+        if (\is_array($options['headers'] ?? null)) {
+            $options['headers'] = self::materializeHeaderValues($options['headers']);
+        }
+
         $clone = clone $this;
         $clone->client = $this->client->withOptions($options);
         $clone->defaultHeaders = self::normalizeHeaders($options['headers'] ?? []) + $this->defaultHeaders;
