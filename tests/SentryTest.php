@@ -80,6 +80,9 @@ final class SentryTest extends TestCase
         $pushedScope = $sentry->pushIsolationScope();
         $this->assertNotSame($baseScope, $pushedScope);
         $this->assertSame($pushedScope, $sentry->getIsolationScope());
+        $sentry->configureIsolationScope(static function (IsolationScope $scope) use ($pushedScope): void {
+            self::assertSame($pushedScope, $scope);
+        });
         $this->assertTrue($sentry->popIsolationScope());
         $this->assertSame($baseScope, $sentry->getIsolationScope());
 
