@@ -115,27 +115,26 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
 
         $childSpan = $span->startChild($context);
 
+        $shouldCollectJson = false;
+        $type = HttpMessageType::outgoingRequest();
+
         if ($childSpan->getSampled()) {
             $headers = self::materializeHeaderValues($headers);
 
             // Headers added by the HTTP client itself, e.g. by the `auth_bearer` or `json` options, are not collected
             $requestHeaders = self::normalizeHeaders($headers) + $this->defaultHeaders;
-            $type = HttpMessageType::outgoingRequest();
-
-            if (isset($options['json'])) {
-                $body = json_encode($options['json']);
-                $contentType = 'application/json';
-            } else {
-                // Bodies given as closures, resources or iterables are skipped by the collector without being read
-                $body = $options['body'] ?? null;
-                $contentType = $requestHeaders['content-type'][0] ?? '';
-            }
 
             $childSpan->setData(
                 HttpSpanDataCollector::collectHeaders($sdkOptions, $type, $requestHeaders)
                 + HttpSpanDataCollector::collectCookieHeaders($sdkOptions, $type, $requestHeaders['cookie'] ?? [])
-                + HttpSpanDataCollector::collectBody($sdkOptions, $type, $body, $contentType)
             );
+
+            if (!isset($options['json'])) {
+                // Bodies given as closures, resources or iterables are skipped by the collector without being read
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, $type, $options['body'] ?? null, $requestHeaders['content-type'][0] ?? ''));
+            } else {
+                $shouldCollectJson = $sdkOptions->getDataCollection()->shouldCollectHttpBody($type) && 'never' !== $sdkOptions->getMaxRequestBodySize();
+            }
         }
 
         if (self::shouldAttachTracingHeaders($sdkOptions, $uri)) {
@@ -145,7 +144,17 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
 
         $options['headers'] = $headers;
 
-        return new TraceableResponse($this->client, $this->client->request($method, $url, $options), $childSpan, $childSpan->getSampled() ? $sdkOptions : null);
+        $response = $this->client->request($method, $url, $options);
+
+        if ($shouldCollectJson) {
+            // Match Symfony's encoding for the size check before the SDK filters the body
+            $body = json_encode($options['json'], \JSON_HEX_TAG | \JSON_HEX_APOS | \JSON_HEX_AMP | \JSON_HEX_QUOT | \JSON_PRESERVE_ZERO_FRACTION);
+            if (false !== $body) {
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, $type, $body, 'application/json'));
+            }
+        }
+
+        return new TraceableResponse($this->client, $response, $childSpan, $childSpan->getSampled() ? $sdkOptions : null);
     }
 
     /**

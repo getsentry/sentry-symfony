@@ -178,6 +178,23 @@ placeholders are sent with the interpolated message.
   \Sentry\getIsolationScope()->setTag('feature', 'checkout');
   ```
 
+## 5.17.2
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.2.
+
+### Bug fixes
+
+- Fix the default `options.prefixes` being computed at compile time in `SentryExtension`, which embedded machine-specific PHP `include_path` entries in the compiled container. The default prefixes are now resolved at runtime so the compiled container stays reproducible across environments. [(#1197)](https://github.com/getsentry/sentry-symfony/pull/1197)
+
+## 5.17.1
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.1.
+
+### Bug fixes
+
+- Fix `options.prefixes` depending on the local PHP `include_path` in `Configuration`, keeping Symfony 8.2's generated `config/schema.json` reproducible across machines and PHP versions. When `prefixes` is omitted or empty, `%kernel.project_dir%` and the `include_path` entries are now applied in `SentryExtension`. [(#1194)](https://github.com/getsentry/sentry-symfony/pull/1194)
+- Fix `tracing.enabled` being resolved at compile time on Symfony 8.2+ when configured via an environment variable, restoring runtime resolution. [(#1170)](https://github.com/getsentry/sentry-symfony/pull/1170)
+
 ## 5.17.0
 
 The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.0.

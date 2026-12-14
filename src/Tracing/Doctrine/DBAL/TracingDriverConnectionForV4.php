@@ -113,13 +113,11 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
-     *
-     * @param mixed ...$args
      */
-    public function query(?string $sql = null, ...$args): Result
+    public function query(string $sql): Result
     {
-        return $this->traceFunction(self::SPAN_OP_CONN_QUERY, $sql, function () use ($sql, $args): Result {
-            return $this->decoratedConnection->query($sql, ...$args);
+        return $this->traceFunction(self::SPAN_OP_CONN_QUERY, $sql, function () use ($sql): Result {
+            return $this->decoratedConnection->query($sql);
         });
     }
 

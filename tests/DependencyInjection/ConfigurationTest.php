@@ -27,7 +27,7 @@ final class ConfigurationTest extends TestCase
             'register_monolog_handler' => false,
             'options' => [
                 'integrations' => [],
-                'prefixes' => array_merge(['%kernel.project_dir%'], array_filter(explode(\PATH_SEPARATOR, get_include_path() ?: ''))),
+                'prefixes' => [],
                 'log_flush_threshold' => null,
                 'metric_flush_threshold' => null,
                 'environment' => '%kernel.environment%',
@@ -49,6 +49,10 @@ final class ConfigurationTest extends TestCase
                 'capture_soft_fails' => true,
                 'isolate_breadcrumbs_by_message' => false,
                 'isolate_context_by_message' => false,
+            ],
+            'scheduler' => [
+                'enabled' => false,
+                'excluded_messages' => [],
             ],
             'tracing' => [
                 'enabled' => true,
@@ -382,6 +386,26 @@ final class ConfigurationTest extends TestCase
         yield 'range with too many values' => [[[500, 502, 599]]];
         yield 'descending range' => [[[599, 500]]];
         yield 'range of strings' => [[['500', '599']]];
+    }
+
+    /**
+     * @param mixed $value
+     *
+     * @dataProvider schedulerExcludedMessagesWithInvalidValuesDataProvider
+     */
+    public function testSchedulerExcludedMessagesWithInvalidValues($value): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->processConfiguration(['scheduler' => ['excluded_messages' => [$value]]]);
+    }
+
+    public function schedulerExcludedMessagesWithInvalidValuesDataProvider(): \Generator
+    {
+        yield 'empty string' => [''];
+        yield 'null' => [null];
+        yield 'integer' => [1];
+        yield 'boolean' => [true];
     }
 
     /**
