@@ -224,7 +224,7 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertSame(SchedulerListener::class, $definition->getClass());
         $this->assertEquals([
-            new Reference(HubInterface::class),
+            new Reference(Sentry::class),
             new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
             ['app:cleanup', '/^reports-/'],
             new Reference('messenger.receiver_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),

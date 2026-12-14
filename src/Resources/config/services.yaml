@@ -84,7 +84,7 @@ services:
 
   Sentry\SentryBundle\EventListener\SchedulerListener:
     arguments:
-      - '@Sentry\State\HubInterface'
+      - '@Sentry\SentryBundle\Sentry'
       - '@?messenger.senders_locator'
       - []
       - '@?messenger.receiver_locator'

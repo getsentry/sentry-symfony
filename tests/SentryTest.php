@@ -156,6 +156,9 @@ final class SentryTest extends TestCase
         $eventId = $sentry->captureEvent(Event::createEvent());
         $this->assertInstanceOf(EventId::class, $eventId);
 
+        // Other tests can leave a suppressed error behind, e.g. the invalid patterns of SchedulerListenerTest
+        error_clear_last();
+
         $this->assertNull($sentry->captureLastError());
 
         $checkInId = $sentry->captureCheckIn('nightly-job', CheckInStatus::ok(), 1.5);

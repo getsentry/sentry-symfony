@@ -7,14 +7,13 @@ namespace Sentry\SentryBundle\EventListener;
 use Composer\InstalledVersions;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Sentry\CheckInStatus;
 use Sentry\MonitorConfig;
 use Sentry\MonitorSchedule;
 use Sentry\MonitorScheduleUnit;
 use Sentry\SentryBundle\Scheduler\MonitorConfigStamp;
 use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
@@ -63,9 +62,9 @@ final class SchedulerListener implements ResetInterface
     private const REDISPATCH_STAMP = 'Symfony\Component\Messenger\Stamp\RedispatchStamp';
 
     /**
-     * @var HubInterface
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var SendersLocatorInterface|null
@@ -109,9 +108,9 @@ final class SchedulerListener implements ResetInterface
     /**
      * @param string[] $excludedMessages Message classes, commands, service calls or monitor slugs, or regular expressions wrapped in slashes
      */
-    public function __construct(HubInterface $hub, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [], ?ContainerInterface $receiverLocator = null)
+    public function __construct(Sentry $sentry, ?SendersLocatorInterface $sendersLocator = null, array $excludedMessages = [], ?ContainerInterface $receiverLocator = null)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->sendersLocator = $sendersLocator;
         $this->excludedMessages = $excludedMessages;
         $this->receiverLocator = $receiverLocator;
@@ -221,7 +220,7 @@ final class SchedulerListener implements ResetInterface
         }
 
         $startedAt = microtime(true);
-        $checkInId = $this->hub->captureCheckIn($slug, CheckInStatus::inProgress(), null, $monitorConfig);
+        $checkInId = $this->sentry->captureCheckIn($slug, CheckInStatus::inProgress(), null, $monitorConfig);
 
         if (null === $checkInId) {
             return;
@@ -252,7 +251,7 @@ final class SchedulerListener implements ResetInterface
         unset($this->checkIns[$key]);
 
         try {
-            $this->hub->captureCheckIn(
+            $this->sentry->captureCheckIn(
                 $checkIn['slug'],
                 $status,
                 microtime(true) - $checkIn['started_at'],
@@ -1012,8 +1011,6 @@ final class SchedulerListener implements ResetInterface
 
     private function getLogger(): LoggerInterface
     {
-        $client = $this->hub->getClient();
-
-        return null !== $client ? $client->getOptions()->getLoggerOrNullLogger() : new NullLogger();
+        return $this->sentry->getClient()->getOptions()->getLoggerOrNullLogger();
     }
 }
