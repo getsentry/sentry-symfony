@@ -40,4 +40,3 @@ framework:
 sentry:
   messenger:
     capture_soft_fails: false
-    isolate_breadcrumbs_by_message: true

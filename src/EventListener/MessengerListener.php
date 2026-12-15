@@ -13,6 +13,7 @@ use Sentry\State\IsolationScope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\Exception\DelayedMessageHandlingException;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Exception\WrappedExceptionsInterface;
@@ -32,10 +33,7 @@ final class MessengerListener
     private $captureSoftFails;
 
     /**
-     * @var bool When this is enabled, a new scope is pushed on the stack when a message
-     *           is received and will pop it again after the message was finished (either success or fail).
-     *           This allows us to have breadcrumbs only for one message and no breadcrumb is leaked into
-     *           future messages.
+     * @var bool Whether to isolate breadcrumbs in a scope for each message
      */
     private $isolateBreadcrumbsByMessage;
 
@@ -45,19 +43,37 @@ final class MessengerListener
     private $isolateContextByMessage;
 
     /**
-     * @param Sentry $sentry
-     * @param bool   $captureSoftFails            Whether to capture errors thrown
-     *                                            while processing a message that
-     *                                            will be retried
-     * @param bool   $isolateBreadcrumbsByMessage Whether messages should have isolated breadcrumbs
-     * @param bool   $isolateContextByMessage     Whether messages should have isolated runtime contexts
+     * @var ConsoleListener|null
      */
-    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateBreadcrumbsByMessage = false, bool $isolateContextByMessage = false)
+    private $consoleListener;
+
+    /**
+     * @var WorkerMessageReceivedEvent|null
+     */
+    private $receivedEvent;
+
+    /**
+     * @var int Number of message scopes pushed while reusing an existing context
+     */
+    private $pushedScopes = 0;
+
+    /**
+     * @var bool Whether the listener owns the currently active runtime context
+     */
+    private $ownsActiveContext = false;
+
+    /**
+     * @param bool $captureSoftFails            Whether to capture errors thrown while processing a message that will be retried
+     * @param bool $isolateBreadcrumbsByMessage Whether messages should have isolated breadcrumbs
+     * @param bool $isolateContextByMessage     Whether messages should have isolated runtime contexts
+     */
+    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateBreadcrumbsByMessage = false, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null)
     {
         $this->sentry = $sentry;
         $this->captureSoftFails = $captureSoftFails;
         $this->isolateBreadcrumbsByMessage = $isolateBreadcrumbsByMessage;
         $this->isolateContextByMessage = $isolateContextByMessage;
+        $this->consoleListener = $consoleListener;
     }
 
     /**
@@ -93,12 +109,6 @@ final class MessengerListener
                 $this->captureException($exception, $event->willRetry());
             });
         } finally {
-            // We always want to pop the scope at the end of this method to add the breadcrumbs
-            // to any potential event that is produced.
-            if ($this->isolateBreadcrumbsByMessage) {
-                $this->sentry->popIsolationScope();
-            }
-
             $this->finishMessageHandling($shouldFlushClient);
         }
     }
@@ -110,29 +120,56 @@ final class MessengerListener
      */
     public function handleWorkerMessageHandledEvent(WorkerMessageHandledEvent $event): void
     {
-        if ($this->isolateBreadcrumbsByMessage) {
-            $this->sentry->popIsolationScope();
-        }
-
         $this->finishMessageHandling(true);
     }
 
     /**
-     * Method that will push a new scope to create message local breadcrumbs that will not
-     * "leak" into future messages.
-     *
-     * @param WorkerMessageReceivedEvent $event
-     *
-     * @return void
+     * Start isolation before other listeners can add data to the message scope.
      */
     public function handleWorkerMessageReceivedEvent(WorkerMessageReceivedEvent $event): void
     {
-        if ($this->isolateContextByMessage) {
-            SentrySdk::startContext();
+        if (!$this->isolateContextByMessage && !$this->isolateBreadcrumbsByMessage) {
+            return;
         }
 
-        if ($this->isolateBreadcrumbsByMessage) {
-            $this->sentry->pushIsolationScope();
+        $this->receivedEvent = $event;
+
+        if ($this->isolateContextByMessage) {
+            $scope = new IsolationScope();
+            SentrySdk::startContext($scope);
+            if ($scope === SentrySdk::getIsolationScope()) {
+                $this->ownsActiveContext = true;
+
+                if (null !== $this->consoleListener) {
+                    $this->consoleListener->applyCommandContext($scope);
+                }
+
+                return;
+            }
+        }
+
+        // startContext() reuses an active context. Protect its scope just as in breadcrumb-only mode.
+        $this->sentry->pushIsolationScope();
+        ++$this->pushedScopes;
+    }
+
+    /**
+     * Messenger skips both completion events when a later listener calls shouldHandle(false).
+     * The worker dispatches this event after all listeners have made their decision.
+     *
+     * @internal
+     */
+    public function handleWorkerRunningEvent(WorkerRunningEvent $event): void
+    {
+        if (null === $this->receivedEvent || $event->isWorkerIdle()) {
+            return;
+        }
+
+        $receivedEvent = $this->receivedEvent;
+        $this->receivedEvent = null;
+
+        if (!$receivedEvent->shouldHandle()) {
+            $this->closeMessageScope();
         }
     }
 
@@ -173,14 +210,26 @@ final class MessengerListener
 
     private function finishMessageHandling(bool $shouldFlushClient): void
     {
-        if ($this->isolateContextByMessage) {
-            SentrySdk::endContext();
+        $this->receivedEvent = null;
+        $this->closeMessageScope();
+
+        if (!$this->isolateContextByMessage && $shouldFlushClient) {
+            $this->flushClient();
+        }
+    }
+
+    private function closeMessageScope(): void
+    {
+        if ($this->pushedScopes > 0) {
+            --$this->pushedScopes;
+            $this->sentry->popIsolationScope();
 
             return;
         }
 
-        if ($shouldFlushClient) {
-            $this->flushClient();
+        if ($this->ownsActiveContext) {
+            $this->ownsActiveContext = false;
+            SentrySdk::endContext();
         }
     }
 
