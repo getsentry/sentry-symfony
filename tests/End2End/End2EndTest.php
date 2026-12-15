@@ -6,6 +6,7 @@ namespace Sentry\SentryBundle\Tests\End2End;
 
 use Sentry\SentryBundle\Tests\End2End\App\Kernel;
 use Sentry\State\HubInterface;
+use Sentry\State\Scope;
 use Symfony\Bundle\FrameworkBundle\Client;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -13,9 +14,11 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\KernelInterface;
+use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 if (!class_exists(KernelBrowser::class) && class_exists(Client::class)) {
@@ -249,7 +252,7 @@ class End2EndTest extends WebTestCase
         $this->assertInstanceOf(Response::class, $response);
         $this->assertSame(200, $response->getStatusCode());
 
-        $this->consumeOneMessage($client->getKernel());
+        $this->consumeMessages($client->getKernel());
 
         $this->assertEventWasCaptured();
     }
@@ -267,7 +270,7 @@ class End2EndTest extends WebTestCase
         $this->assertInstanceOf(Response::class, $response);
         $this->assertSame(200, $response->getStatusCode());
 
-        $this->consumeOneMessage($client->getKernel());
+        $this->consumeMessages($client->getKernel());
 
         $this->assertNoEventWasCaptured();
     }
@@ -285,8 +288,8 @@ class End2EndTest extends WebTestCase
         $client->request('GET', '/dispatch-unrecoverable-message');
         $this->assertSame(200, $client->getResponse()->getStatusCode());
 
-        $this->consumeOneMessage($client->getKernel());
-        $this->consumeOneMessage($client->getKernel());
+        $this->consumeMessages($client->getKernel());
+        $this->consumeMessages($client->getKernel());
 
         $events = StubTransport::$events;
         $this->assertCount(2, $events);
@@ -297,7 +300,36 @@ class End2EndTest extends WebTestCase
         $this->assertCount($firstEventBreadcrumbCount, $events[1]->getBreadcrumbs());
     }
 
-    private function consumeOneMessage(KernelInterface $kernel): void
+    public function testSkippedMessageDoesNotLeakScopeIntoNextMessage(): void
+    {
+        $this->skipIfMessengerIsMissing();
+
+        $client = static::createClient(['debug' => false]);
+        $client->request('GET', '/dispatch-unrecoverable-message');
+        $client->request('GET', '/dispatch-unrecoverable-message');
+
+        /** @var HubInterface $hub */
+        $hub = $client->getContainer()->get('test.hub');
+        /** @var EventDispatcherInterface $dispatcher */
+        $dispatcher = $client->getContainer()->get('event_dispatcher');
+        $received = 0;
+        $dispatcher->addListener(WorkerMessageReceivedEvent::class, static function (WorkerMessageReceivedEvent $event) use ($hub, &$received): void {
+            if (1 === ++$received) {
+                $hub->configureScope(static function (Scope $scope): void {
+                    $scope->setTag('skipped_message', 'yes');
+                });
+                $event->shouldHandle(false);
+            }
+        });
+
+        $this->consumeMessages($client->getKernel(), 2);
+
+        $this->assertSame(2, $received);
+        $this->assertCount(1, StubTransport::$events);
+        $this->assertArrayNotHasKey('skipped_message', StubTransport::$events[0]->getTags());
+    }
+
+    private function consumeMessages(KernelInterface $kernel, int $limit = 1): void
     {
         $application = new Application($kernel);
 
@@ -305,7 +337,7 @@ class End2EndTest extends WebTestCase
         $commandTester = new CommandTester($command);
         $commandTester->execute([
             'receivers' => ['async'],
-            '--limit' => 1,
+            '--limit' => $limit,
             '--time-limit' => 1,
             '-vvv' => true,
         ]);
