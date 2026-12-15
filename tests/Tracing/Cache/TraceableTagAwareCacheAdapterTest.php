@@ -13,6 +13,7 @@ use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 use Symfony\Component\Cache\Adapter\TraceableTagAwareAdapter;
+use Symfony\Component\Cache\Internal\TraceableAdapterCallback;
 use Symfony\Component\Cache\Messenger\EarlyExpirationDispatcher;
 use Symfony\Component\Cache\Messenger\EarlyExpirationMessage;
 use Symfony\Component\DependencyInjection\Container;
@@ -69,8 +70,14 @@ final class TraceableTagAwareCacheAdapterTest extends AbstractTraceableCacheAdap
 
     public function testManuallyWrappedTraceableAdapterWithEarlyExpirationKeepsTheOriginalCallback(): void
     {
-        if (!class_exists(EarlyExpirationDispatcher::class) || !interface_exists(MessageBusInterface::class) || !class_exists(ReverseContainer::class)) {
-            $this->markTestSkipped('This test requires Symfony Cache with Messenger support.');
+        if (
+            !class_exists(EarlyExpirationDispatcher::class)
+            || !class_exists(TraceableAdapterCallback::class)
+            || !method_exists(TraceableTagAwareAdapter::class, 'getPool')
+            || !interface_exists(MessageBusInterface::class)
+            || !class_exists(ReverseContainer::class)
+        ) {
+            $this->markTestSkipped('This test requires Symfony Cache with TraceableAdapter early expiration support.');
         }
 
         $pool = new TagAwareAdapter(new ArrayAdapter());

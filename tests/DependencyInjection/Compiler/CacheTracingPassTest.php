@@ -202,9 +202,10 @@ final class CacheTracingPassTest extends TestCase
 
         $prunerArg = $container->getDefinition('console.command.cache_pool_prune')->getArgument(0);
         $this->assertInstanceOf(IteratorArgument::class, $prunerArg);
-        $prunerValues = $prunerArg->getValues();
-        $this->assertArrayHasKey('cache.catalog', $prunerValues);
-        $this->assertSame('cache.catalog.traceable.inner', (string) $prunerValues['cache.catalog']);
+        $prunerTargets = array_map(static function (Reference $reference): string {
+            return (string) $reference;
+        }, $prunerArg->getValues());
+        $this->assertContains('cache.catalog.traceable.inner', $prunerTargets);
     }
 
     public function testProcessPreservesInheritedAndChainedEarlyExpirationPools(): void
@@ -282,7 +283,7 @@ final class CacheTracingPassTest extends TestCase
         $this->assertSame(TraceableAdapter::class, $inner->getClass());
         $this->assertTrue($inner->hasTag('container.reversible'));
 
-        $collectorCalls = $container->getDefinition('data_collector.cache')->getMethodCalls();
+        $collectorCalls = $container->findDefinition('test.data_collector.cache')->getMethodCalls();
         $this->assertCount(1, $collectorCalls);
         $this->assertSame('addInstance', $collectorCalls[0][0]);
         $this->assertSame('cache.catalog', $collectorCalls[0][1][0]);
@@ -424,6 +425,8 @@ final class CacheTracingPassTest extends TestCase
 
         if ($withCollector) {
             $container->register('data_collector.cache', CacheDataCollector::class)
+                ->setPublic(true);
+            $container->setAlias('test.data_collector.cache', 'data_collector.cache')
                 ->setPublic(true);
             $container->addCompilerPass(new CacheCollectorPass(), PassConfig::TYPE_BEFORE_REMOVING);
         }

@@ -365,7 +365,7 @@ trait TraceableCacheAdapterTrait
 
         // Unwrap Symfony's profiler TraceableAdapter to reach the underlying pool's callbackWrapper.
         $adapter = $this->decoratedAdapter;
-        while ($adapter instanceof TraceableAdapter) {
+        while ($adapter instanceof TraceableAdapter && method_exists($adapter, 'getPool')) {
             $adapter = $adapter->getPool();
         }
 
