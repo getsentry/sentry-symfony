@@ -25,7 +25,8 @@ final class SentryBundle extends Bundle
         parent::build($container);
 
         $container->addCompilerPass(new DbalTracingPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
-        $container->addCompilerPass(new CacheTracingPass());
+        // Run after CachePoolPass and ResolveChildDefinitionsPass, and before Symfony's CacheCollectorPass (priority 0).
+        $container->addCompilerPass(new CacheTracingPass(), PassConfig::TYPE_BEFORE_REMOVING, 1);
         $container->addCompilerPass(new HttpClientTracingPass());
         $container->addCompilerPass(new AddLoginListenerTagPass());
         $container->addCompilerPass(new BufferFlushPass());
