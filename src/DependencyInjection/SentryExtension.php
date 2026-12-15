@@ -21,6 +21,7 @@ use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\EventListener\TracingConsoleListener;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
+use Sentry\SentryBundle\Integration\HttpClientUrlFilter;
 use Sentry\SentryBundle\Integration\IntegrationConfigurator;
 use Sentry\SentryBundle\Monolog\CapturedExceptionTracker;
 use Sentry\SentryBundle\Monolog\PhpErrorHandler;
@@ -237,10 +238,14 @@ final class SentryExtension extends ConfigurableExtension
         }
         $options['integrations'] = new Reference(IntegrationConfigurator::class);
 
-        $container
+        $optionsDefinition = $container
             ->register('sentry.client.options', Options::class)
             ->setPublic(false)
             ->setArgument(0, $options);
+
+        if (class_exists(HttpClient::class)) {
+            $optionsDefinition->setConfigurator([HttpClientUrlFilter::class, 'configure']);
+        }
 
         $representationSerializerDefinition = (new Definition(RepresentationSerializer::class))
             ->setPublic(false)
