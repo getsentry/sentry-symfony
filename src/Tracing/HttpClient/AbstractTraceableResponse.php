@@ -238,7 +238,7 @@ abstract class AbstractTraceableResponse implements ResponseInterface
      */
     private function getErrorResponseContent(): ?string
     {
-        if (null === $this->span || null === $this->policy || $this->responseContentCollected) {
+        if (null === $this->span || !$this->span->getSampled() || null === $this->policy || $this->responseContentCollected) {
             return null;
         }
 
@@ -247,10 +247,27 @@ abstract class AbstractTraceableResponse implements ResponseInterface
         }
 
         try {
+            if (!$this->isResponseBuffered()) {
+                return null;
+            }
+
             return $this->response->getContent(false);
         } catch (\Throwable $exception) {
             return null;
         }
+    }
+
+    private function isResponseBuffered(): bool
+    {
+        if (!method_exists($this->response, 'toStream')) {
+            return false;
+        }
+
+        $stream = $this->response->toStream(false);
+
+        // Symfony's stream reports itself as seekable even without buffering, but only
+        // a buffered response can rewind. Leave the first read to the exception handler.
+        return \is_resource($stream) && stream_get_meta_data($stream)['seekable'] && rewind($stream);
     }
 
     /**
