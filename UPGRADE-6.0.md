@@ -41,7 +41,20 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - `Sentry\State\Scope` is now an abstract class without setters. `\Sentry\configureScope()` was renamed to `\Sentry\configureIsolationScope()`, `\Sentry\withScope()` was removed in favor of `\Sentry\withIsolationScope()`, and both pass a `Sentry\State\IsolationScope` to their callback, so update those calls and their type declarations.
 
-- The scope of a request now starts empty. Data that is set with `\Sentry\configureIsolationScope()` before the request is handled, for example in `Kernel::boot()`, in the `boot()` method of a bundle or in the front controller, is no longer part of the events of that request. The same applies to the messages of a Messenger worker when the `sentry.messenger.isolate_context_by_message` option is enabled. Set the data that applies to every request or message on the global scope instead:
+- Messenger workers now default to `sentry.messenger.isolate_context_by_message: true`. Each message starts a new runtime context with the console command name and filtered command line. Users, tags and breadcrumbs set while handling a message stay with that message. The SDK flushes buffered logs and metrics when the message context ends.
+
+  If a runtime context is already active, the bundle temporarily pushes a copy of its isolation scope. The existing context controls when buffered logs and metrics are flushed.
+
+  Set `isolate_context_by_message` to `false` to keep the previous shared worker context. You can still enable `isolate_breadcrumbs_by_message` independently in that mode.
+
+  ```yaml
+  # config/packages/sentry.yaml
+  sentry:
+      messenger:
+          isolate_context_by_message: false
+  ```
+
+- The scope of a request now starts empty. Data that is set with `\Sentry\configureIsolationScope()` before the request is handled, for example in `Kernel::boot()`, in the `boot()` method of a bundle or in the front controller, is no longer part of the events of that request. The same applies to Messenger messages with the new defaults. Set data that applies to every request or message on the global scope.
 
   ```php
   // Before

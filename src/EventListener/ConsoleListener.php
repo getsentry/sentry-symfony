@@ -37,6 +37,13 @@ final class ConsoleListener
     private $captureErrors;
 
     /**
+     * Keep only the command name and filtered command line, including for nested commands.
+     *
+     * @var list<array{0: string|null, 1: string|null}>
+     */
+    private $commands = [];
+
+    /**
      * Constructor.
      *
      * @param Sentry $sentry
@@ -59,12 +66,30 @@ final class ConsoleListener
         $command = $event->getCommand();
         $input = $event->getInput();
 
-        if (null !== $command && null !== $command->getName()) {
-            $scope->setTag('console.command', $command->getName());
+        $this->commands[] = [
+            null !== $command ? $command->getName() : null,
+            $input instanceof ArgvInput ? $this->getFullCommand($input, $command) : null,
+        ];
+        $this->applyCommandContext($scope);
+    }
+
+    /**
+     * @internal
+     */
+    public function applyCommandContext(IsolationScope $scope): void
+    {
+        $command = end($this->commands);
+        if (false === $command) {
+            return;
         }
 
-        if ($input instanceof ArgvInput) {
-            $scope->setExtra('Full command', $this->getFullCommand($input, $command));
+        [$name, $fullCommand] = $command;
+        if (null !== $name) {
+            $scope->setTag('console.command', $name);
+        }
+
+        if (null !== $fullCommand) {
+            $scope->setExtra('Full command', $fullCommand);
         }
     }
 
@@ -130,6 +155,7 @@ final class ConsoleListener
     {
         Logs::getInstance()->flush();
         Metrics::getInstance()->flush();
+        array_pop($this->commands);
         $this->sentry->popIsolationScope();
     }
 

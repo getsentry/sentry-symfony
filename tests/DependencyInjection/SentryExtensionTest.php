@@ -57,6 +57,7 @@ use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
@@ -191,12 +192,18 @@ abstract class SentryExtensionTest extends TestCase
                     'method' => 'handleWorkerMessageReceivedEvent',
                     'priority' => 50,
                 ],
+                [
+                    'event' => WorkerRunningEvent::class,
+                    'method' => 'handleWorkerRunningEvent',
+                    'priority' => 512,
+                ],
             ],
         ], $definition->getTags());
 
         $this->assertFalse($definition->getArgument(1));
         $this->assertTrue($definition->getArgument(2));
-        $this->assertTrue($definition->getArgument(3));
+        $this->assertFalse($definition->getArgument(3));
+        $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(4));
     }
 
     public function testMessengerListenerIsRemovedWhenDisabled(): void
