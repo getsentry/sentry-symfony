@@ -513,6 +513,127 @@ final class TraceableHttpClientTest extends TestCase
         ]);
     }
 
+    public function testRequestResolvesBaseUriForTracing(): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options([
+            'data_collection' => [],
+            'trace_propagation_targets' => ['www.example.com'],
+        ]));
+
+        $transaction = new Transaction(TransactionContext::make()->setSampled(true));
+        $transaction->initSpanRecorder();
+        $this->hub->method('getSpan')->willReturn($transaction);
+        $this->hub->method('getClient')->willReturn($client);
+
+        $mockResponse = new MockResponse();
+        $httpClient = new TraceableHttpClient(new MockHttpClient($mockResponse), $this->hub);
+        $response = $httpClient->request('GET', '../receipt?token=secret', ['base_uri' => 'https://www.example.com/api/v1/']);
+
+        $this->assertSame('https://www.example.com/api/receipt?token=secret', $response->getInfo('url'));
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $span = $transaction->getSpanRecorder()->getSpans()[1];
+        $headers = $mockResponse->getRequestOptions()['normalized_headers'];
+        $this->assertSame(['sentry-trace: ' . $span->toTraceparent()], $headers['sentry-trace']);
+        $this->assertSame(['baggage: ' . $span->toBaggage()], $headers['baggage']);
+        $this->assertSame('GET https://www.example.com/api/receipt', $span->getDescription());
+        $this->assertSame('https://www.example.com/api/receipt', $span->getData()['http.url']);
+        $this->assertSame('https://www.example.com/api/receipt?token=[Filtered]', $span->getData()['url.full']);
+    }
+
+    /**
+     * @dataProvider baseUriPropagationDataProvider
+     *
+     * @param array<string, string> $options
+     */
+    public function testBaseUriPropagationWithoutTransaction(string $url, array $options, string $expectedUrl, bool $shouldPropagate): void
+    {
+        if (!method_exists(MockHttpClient::class, 'withOptions')) {
+            self::markTestSkipped('This test requires the withOptions() method of the HTTP client.');
+        }
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
+        $this->hub->method('getClient')->willReturn($client);
+
+        $mockResponse = new MockResponse();
+        $httpClient = (new TraceableHttpClient(new MockHttpClient($mockResponse), $this->hub))
+            ->withOptions(['base_uri' => 'https://www.example.com/api/'])
+            ->withOptions(['headers' => ['Accept' => 'application/json']]);
+
+        $response = $httpClient->request('GET', $url, $options);
+        $this->assertSame($expectedUrl, $response->getInfo('url'));
+        $headers = $mockResponse->getRequestOptions()['normalized_headers'];
+        $this->assertSame($shouldPropagate, isset($headers['sentry-trace']));
+        $this->assertSame($shouldPropagate, isset($headers['baggage']));
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public function baseUriPropagationDataProvider(): \Generator
+    {
+        yield 'inherited base URI' => ['receipt', [], 'https://www.example.com/api/receipt', true];
+        yield 'request overrides the base URI' => ['receipt', ['base_uri' => 'https://other.example/'], 'https://other.example/receipt', false];
+        yield 'absolute URL' => ['https://other.example/receipt', [], 'https://other.example/receipt', false];
+        yield 'scheme-relative URL' => ['//other.example/receipt', [], 'https://other.example/receipt', false];
+    }
+
+    /**
+     * @dataProvider invalidBaseUriDataProvider
+     *
+     * @param mixed $baseUri
+     */
+    public function testInvalidBaseUriIsLeftToTheDecoratedClient($baseUri): void
+    {
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
+        $this->hub->method('getClient')->willReturn($client);
+
+        $options = ['base_uri' => $baseUri];
+        $this->decoratedHttpClient->expects($this->once())
+            ->method('request')
+            ->with('GET', 'receipt', $options + ['headers' => []])
+            ->willReturn($this->createMock(ResponseInterface::class));
+
+        $this->httpClient->request('GET', 'receipt', $options);
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public function invalidBaseUriDataProvider(): \Generator
+    {
+        yield 'malformed base URI' => ['https://www.example.com:invalid'];
+        yield 'scheme-less base URI' => ['//www.example.com/api/'];
+        yield 'relative base URI' => ['/api/'];
+        yield 'non-string base URI' => [['https://www.example.com/api/']];
+    }
+
+    public function testClearingBaseUriStopsPropagationForRelativeUrls(): void
+    {
+        if (!method_exists(HttpClientInterface::class, 'withOptions')) {
+            self::markTestSkipped('This test requires the withOptions() method on HttpClientInterface.');
+        }
+
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
+        $this->hub->method('getClient')->willReturn($client);
+
+        $this->decoratedHttpClient->method('withOptions')->willReturnSelf();
+        $this->decoratedHttpClient->expects($this->exactly(2))
+            ->method('request')
+            ->withConsecutive(
+                ['GET', 'receipt', ['headers' => []]],
+                ['GET', 'receipt', ['base_uri' => null, 'headers' => []]]
+            )
+            ->willReturn($this->createMock(ResponseInterface::class));
+
+        $httpClient = $this->httpClient->withOptions(['base_uri' => 'https://www.example.com/api/']);
+        $httpClient->withOptions(['base_uri' => null])->request('GET', 'receipt');
+        $httpClient->request('GET', 'receipt', ['base_uri' => null]);
+    }
+
     public function testRequestDoesNotContainTracingHeaders(): void
     {
         $options = new Options([

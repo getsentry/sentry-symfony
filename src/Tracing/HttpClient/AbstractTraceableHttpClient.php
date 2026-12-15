@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tracing\HttpClient;
 
 use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use Psr\Http\Message\UriInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
 use Sentry\DataCollection\DataCollectionPolicy;
@@ -47,6 +49,11 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
     protected $defaultHeaders;
 
     /**
+     * @var string|null
+     */
+    protected $defaultBaseUri;
+
+    /**
      * @param array<array-key, mixed> $defaultHeaders
      */
     public function __construct(HttpClientInterface $client, HubInterface $hub, array $defaultHeaders = [])
@@ -64,6 +71,18 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
     public function request(string $method, string $url, array $options = []): ResponseInterface
     {
         $uri = new Uri($url);
+        $baseUri = $this->getBaseUri($options);
+        if ('' === $uri->getScheme() && null !== $baseUri) {
+            try {
+                $parsedBaseUri = new Uri($baseUri);
+                if ('' !== $parsedBaseUri->getScheme() && '' !== $parsedBaseUri->getHost()) {
+                    $uri = UriResolver::resolve($parsedBaseUri, $uri);
+                }
+            } catch (\InvalidArgumentException|\RuntimeException $exception) {
+                // Leave validation of the base URI to the decorated client.
+            }
+        }
+
         /** @var array<array-key, mixed> $headers */
         $headers = $options['headers'] ?? [];
 
@@ -240,7 +259,19 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         return $normalizedHeaders;
     }
 
-    private static function shouldAttachTracingHeaders(?Options $sdkOptions, Uri $uri): bool
+    /**
+     * @param array<array-key, mixed> $options
+     */
+    protected function getBaseUri(array $options): ?string
+    {
+        if (!\array_key_exists('base_uri', $options)) {
+            return $this->defaultBaseUri;
+        }
+
+        return \is_string($options['base_uri']) ? $options['base_uri'] : null;
+    }
+
+    private static function shouldAttachTracingHeaders(?Options $sdkOptions, UriInterface $uri): bool
     {
         if (null !== $sdkOptions) {
             // Check if the request destination is allow listed in the trace_propagation_targets option.
