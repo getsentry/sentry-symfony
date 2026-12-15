@@ -13,6 +13,7 @@ use Sentry\Tracing\SpanContext;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionContext;
 use Symfony\Component\HttpClient\Exception\ClientException;
+use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -281,9 +282,11 @@ final class TraceableResponseTest extends TestCase
     }
 
     /**
+     * @param bool|\Closure $buffer
+     *
      * @dataProvider errorResponseBodyIsCollectedDataProvider
      */
-    public function testErrorResponseBodyIsCollected(string $method, string $contentType, string $content, string $expectedBody): void
+    public function testErrorResponseBodyIsCollected(string $method, string $contentType, string $content, string $expectedBody, $buffer = true): void
     {
         $spanContext = new SpanContext();
         $spanContext->setSampled(true);
@@ -293,13 +296,14 @@ final class TraceableResponseTest extends TestCase
             'http_code' => 404,
             'response_headers' => ['Content-Type: ' . $contentType],
         ]));
-        $response = new TraceableResponse($httpClient, $httpClient->request('GET', 'https://www.example.org/'), $span, new Options(['data_collection' => []]));
+        $response = new TraceableResponse($httpClient, $httpClient->request('GET', 'https://www.example.org/', ['buffer' => $buffer]), $span, new Options(['data_collection' => []]));
 
         try {
             $response->{$method}();
 
             $this->fail('The status code check should have thrown.');
         } catch (ClientException $exception) {
+            $this->assertSame($content, $exception->getResponse()->getContent(false));
         }
 
         $this->assertSame($expectedBody, $span->getData()['http.response.body.data'] ?? null);
@@ -331,6 +335,176 @@ final class TraceableResponseTest extends TestCase
             'error=Not+Found&password=secret',
             '{"error":"Not Found","password":"[Filtered]"}',
         ];
+
+        yield 'getContent() with buffering enabled by response headers' => [
+            'getContent',
+            'application/x-www-form-urlencoded',
+            'error=Not+Found&password=secret',
+            '{"error":"Not Found","password":"[Filtered]"}',
+            static function (array $headers): bool {
+                return 'application/x-www-form-urlencoded' === $headers['content-type'][0];
+            },
+        ];
+    }
+
+    /**
+     * @param bool|\Closure $buffer
+     *
+     * @dataProvider unbufferedErrorResponseDataProvider
+     */
+    public function testUnbufferedErrorResponseBodyIsLeftForTheCaller(string $method, $buffer): void
+    {
+        $span = new Span(SpanContext::make()->setSampled(true));
+        $httpClient = new MockHttpClient(new MockResponse('reason=out-of-stock', [
+            'http_code' => 422,
+            'response_headers' => ['Content-Type: application/x-www-form-urlencoded'],
+        ]));
+        $response = $httpClient->request('GET', 'https://www.example.org/', ['buffer' => $buffer]);
+        $tracedResponse = new TraceableResponse($httpClient, $response, $span, new Options(['data_collection' => []]));
+
+        try {
+            $tracedResponse->{$method}();
+
+            $this->fail('The status code check should have thrown.');
+        } catch (ClientException $exception) {
+            $this->assertSame($response, $exception->getResponse());
+            $this->assertSame('reason=out-of-stock', $exception->getResponse()->getContent(false));
+        }
+
+        $this->assertNotNull($span->getEndTimestamp());
+        $this->assertSame(422, $span->getData()['http.response.status_code']);
+        $this->assertSame('application/x-www-form-urlencoded', $span->getData()['http.response.header.content-type']);
+        $this->assertArrayNotHasKey('http.response.body.data', $span->getData());
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public function unbufferedErrorResponseDataProvider(): \Generator
+    {
+        yield 'getContent()' => ['getContent', false];
+        yield 'toArray()' => ['toArray', false];
+        yield 'buffering decided by the response headers' => ['getContent', static function (array $headers): bool {
+            return 'application/json' === $headers['content-type'][0];
+        }];
+    }
+
+    public function testErrorResponseBodyIsNotReadWhenResponseDoesNotSupportToStream(): void
+    {
+        $span = new Span(SpanContext::make()->setSampled(true));
+        $exception = new ClientException(new MockResponse());
+        $decoratedResponse = $this->createMock(ResponseInterface::class);
+        $decoratedResponse->method('getInfo')
+            ->willReturnCallback(static function (?string $type) {
+                return 'http_code' === $type ? 422 : null;
+            });
+        $decoratedResponse->expects($this->once())
+            ->method('getContent')
+            ->with(true)
+            ->willThrowException($exception);
+
+        $response = new TraceableResponse($this->client, $decoratedResponse, $span, new Options(['data_collection' => []]));
+
+        try {
+            $response->getContent();
+
+            $this->fail('The status code check should have thrown.');
+        } catch (ClientException $caughtException) {
+            $this->assertSame($exception, $caughtException);
+        }
+
+        $this->assertArrayNotHasKey('http.response.body.data', $span->getData());
+    }
+
+    public function testErrorResponseBodyIsNotReadWhenSpanIsNotSampled(): void
+    {
+        $span = new Span(SpanContext::make()->setSampled(false));
+        $exception = new ClientException(new MockResponse());
+        $decoratedResponse = $this->createMock(MockResponse::class);
+        $decoratedResponse->method('getInfo')
+            ->willReturnCallback(static function (?string $type) {
+                return 'http_code' === $type ? 422 : null;
+            });
+        $decoratedResponse->expects($this->once())
+            ->method('getContent')
+            ->with(true)
+            ->willThrowException($exception);
+        $decoratedResponse->expects($this->never())
+            ->method('toStream');
+
+        $response = new TraceableResponse($this->client, $decoratedResponse, $span, new Options(['data_collection' => []]));
+
+        try {
+            $response->getContent();
+
+            $this->fail('The status code check should have thrown.');
+        } catch (ClientException $caughtException) {
+            $this->assertSame($exception, $caughtException);
+        }
+
+        $this->assertArrayNotHasKey('http.response.body.data', $span->getData());
+    }
+
+    public function testStatusCodeExceptionIsRethrownIfReadingBufferedErrorResponseBodyFails(): void
+    {
+        $span = new Span(SpanContext::make()->setSampled(true));
+        $exception = new ClientException(new MockResponse());
+        $stream = fopen('php://memory', 'r+');
+        $this->assertIsResource($stream);
+
+        $decoratedResponse = new class($exception, $stream) extends MockResponse {
+            /**
+             * @var ClientException
+             */
+            private $exception;
+
+            /**
+             * @var resource
+             */
+            private $stream;
+
+            /**
+             * @param resource $stream
+             */
+            public function __construct(ClientException $exception, $stream)
+            {
+                parent::__construct('', ['http_code' => 422]);
+
+                $this->exception = $exception;
+                $this->stream = $stream;
+            }
+
+            public function getContent(bool $throw = true): string
+            {
+                if ($throw) {
+                    throw $this->exception;
+                }
+
+                throw new TransportException('Failed to read body.');
+            }
+
+            /**
+             * @return resource
+             */
+            public function toStream(bool $throw = true)
+            {
+                return $this->stream;
+            }
+        };
+
+        $response = new TraceableResponse($this->client, $decoratedResponse, $span, new Options(['data_collection' => []]));
+
+        try {
+            $response->getContent();
+
+            $this->fail('The status code check should have thrown.');
+        } catch (ClientException $caughtException) {
+            $this->assertSame($exception, $caughtException);
+        } finally {
+            fclose($stream);
+        }
+
+        $this->assertArrayNotHasKey('http.response.body.data', $span->getData());
     }
 
     public function testErrorResponseBodyIsNotReadIfItIsNotCollected(): void

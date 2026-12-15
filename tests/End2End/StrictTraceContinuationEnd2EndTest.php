@@ -47,8 +47,10 @@ final class StrictTraceContinuationEnd2EndTest extends WebTestCase
 
     /**
      * @dataProvider strictTraceContinuationDataProvider
+     *
+     * @param string|list<string> $baggage
      */
-    public function testStrictTraceContinuation(string $configFile, string $baggage, bool $expectedContinueTrace): void
+    public function testStrictTraceContinuation(string $configFile, $baggage, bool $expectedContinueTrace): void
     {
         $client = static::createClient([
             'extra_config_files' => [__DIR__ . '/App/config/strict_trace_continuation/' . $configFile],
@@ -94,6 +96,7 @@ final class StrictTraceContinuationEnd2EndTest extends WebTestCase
         yield ['strict_false_without_org.yml', '', true];
         yield ['strict_false_with_org.yml', 'sentry-org_id=2', false];
         yield ['strict_true_with_org.yml', 'sentry-org_id=1', true];
+        yield 'matching organization in the second baggage header' => ['strict_true_with_org.yml', ['other=value', 'sentry-org_id=1'], true];
         yield ['strict_true_with_org.yml', '', false];
         yield ['strict_true_without_org.yml', 'sentry-org_id=1', false];
         yield ['strict_true_without_org.yml', '', true];

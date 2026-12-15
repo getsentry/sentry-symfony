@@ -182,6 +182,20 @@ final class TracingRequestListenerTest extends TestCase
             $transactionContext,
         ];
 
+        $request = Request::create('http://www.example.com');
+        $request->server->set('REQUEST_TIME_FLOAT', 1613493597.010275);
+        $request->headers->set('sentry-trace', '566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1');
+        $request->headers->set('baggage', [
+            'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=public',
+            'sentry-sample_rate=1',
+        ]);
+
+        yield 'sampling context split across multiple baggage headers' => [
+            new Options(),
+            $request,
+            $transactionContext,
+        ];
+
         $transactionContext = new TransactionContext();
         $transactionContext->setName('GET http://www.example.com/');
         $transactionContext->setSource(TransactionSource::url());
