@@ -45,7 +45,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
   If a runtime context is already active, the bundle temporarily pushes a copy of its isolation scope. The existing context controls when buffered logs and metrics are flushed.
 
-  Set `isolate_context_by_message` to `false` to keep the previous shared worker context. You can still enable `isolate_breadcrumbs_by_message` independently in that mode.
+  Set `isolate_context_by_message` to `false` to keep the previous shared worker context. In that mode, messages share their scope, including breadcrumbs.
 
   ```yaml
   # config/packages/sentry.yaml
@@ -143,6 +143,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 - Removed the `sentry.options.enable_logs` and `sentry.options.enable_metrics` options. Logs and metrics are sent whenever their APIs or handlers are used. To stop sending them, return `null` from the `sentry.options.before_send_log` or `sentry.options.before_send_metric` callback.
 - Removed the `sentry.options.enable_tracing` option. Use the `sentry.options.traces_sample_rate` or `sentry.options.traces_sampler` options instead.
 - Removed the `sentry.options.attach_metric_code_locations` option.
+- Removed the `sentry.messenger.isolate_breadcrumbs_by_message` option. Each message already gets its own breadcrumbs with `sentry.messenger.isolate_context_by_message`, which is enabled by default.
 - Removed the `sentry.options.before_send_metrics` option. Use the `sentry.options.before_send_metric` option to filter the metrics sent with `\Sentry\metrics()`.
 - Removed the `sentry.options.spotlight_url` option. Set the URL of the Spotlight sidecar as value of the `sentry.options.spotlight` option instead, which now accepts a boolean or a URL. A URL with a path is used as it is, `/stream` is only appended to a URL without a path such as `http://localhost:8969`.
 - Removed the `none` value of the `sentry.options.max_request_body_size` option. Use `never` instead.

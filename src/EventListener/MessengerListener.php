@@ -33,11 +33,6 @@ final class MessengerListener
     private $captureSoftFails;
 
     /**
-     * @var bool Whether to isolate breadcrumbs in a scope for each message
-     */
-    private $isolateBreadcrumbsByMessage;
-
-    /**
      * @var bool when this is enabled, each message is wrapped in its own runtime context
      */
     private $isolateContextByMessage;
@@ -63,15 +58,13 @@ final class MessengerListener
     private $ownsActiveContext = false;
 
     /**
-     * @param bool $captureSoftFails            Whether to capture errors thrown while processing a message that will be retried
-     * @param bool $isolateBreadcrumbsByMessage Whether messages should have isolated breadcrumbs
-     * @param bool $isolateContextByMessage     Whether messages should have isolated runtime contexts
+     * @param bool $captureSoftFails        Whether to capture errors thrown while processing a message that will be retried
+     * @param bool $isolateContextByMessage Whether messages should have isolated runtime contexts
      */
-    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateBreadcrumbsByMessage = false, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null)
+    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null)
     {
         $this->sentry = $sentry;
         $this->captureSoftFails = $captureSoftFails;
-        $this->isolateBreadcrumbsByMessage = $isolateBreadcrumbsByMessage;
         $this->isolateContextByMessage = $isolateContextByMessage;
         $this->consoleListener = $consoleListener;
     }
@@ -128,27 +121,25 @@ final class MessengerListener
      */
     public function handleWorkerMessageReceivedEvent(WorkerMessageReceivedEvent $event): void
     {
-        if (!$this->isolateContextByMessage && !$this->isolateBreadcrumbsByMessage) {
+        if (!$this->isolateContextByMessage) {
             return;
         }
 
         $this->receivedEvent = $event;
 
-        if ($this->isolateContextByMessage) {
-            $scope = new IsolationScope();
-            SentrySdk::startContext($scope);
-            if ($scope === SentrySdk::getIsolationScope()) {
-                $this->ownsActiveContext = true;
+        $scope = new IsolationScope();
+        SentrySdk::startContext($scope);
+        if ($scope === SentrySdk::getIsolationScope()) {
+            $this->ownsActiveContext = true;
 
-                if (null !== $this->consoleListener) {
-                    $this->consoleListener->applyCommandContext($scope);
-                }
-
-                return;
+            if (null !== $this->consoleListener) {
+                $this->consoleListener->applyCommandContext($scope);
             }
+
+            return;
         }
 
-        // startContext() reuses an active context. Protect its scope just as in breadcrumb-only mode.
+        // startContext() reuses an active context. Push a copy of its isolation scope so the message data does not leak into it.
         $this->sentry->pushIsolationScope();
         ++$this->pushedScopes;
     }

@@ -201,9 +201,8 @@ abstract class SentryExtensionTest extends TestCase
         ], $definition->getTags());
 
         $this->assertFalse($definition->getArgument(1));
-        $this->assertTrue($definition->getArgument(2));
-        $this->assertFalse($definition->getArgument(3));
-        $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(4));
+        $this->assertFalse($definition->getArgument(2));
+        $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(3));
     }
 
     public function testMessengerListenerIsRemovedWhenDisabled(): void

@@ -361,7 +361,6 @@ final class Configuration implements ConfigurationInterface
                     ->{interface_exists(MessageBusInterface::class) ? 'canBeDisabled' : 'canBeEnabled'}()
                     ->children()
                         ->booleanNode('capture_soft_fails')->defaultTrue()->end()
-                        ->booleanNode('isolate_breadcrumbs_by_message')->defaultFalse()->end()
                         ->booleanNode('isolate_context_by_message')->defaultTrue()->end()
                     ->end()
                 ->end()
