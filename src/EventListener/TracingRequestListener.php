@@ -63,7 +63,7 @@ final class TracingRequestListener extends AbstractTracingRequestListener
 
         $context = continueTrace(
             $request->headers->get('sentry-trace') ?? $request->headers->get('traceparent', ''),
-            $request->headers->get('baggage', '')
+            implode(',', $request->headers->all('baggage'))
         );
 
         $context->setOp('http.server');
