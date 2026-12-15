@@ -1,0 +1,18 @@
+framework:
+  cache:
+    pools:
+      cache.catalog:
+        adapter: cache.adapter.filesystem
+        early_expiration_message_bus: messenger.default_bus
+
+services:
+  Sentry\SentryBundle\Tests\End2End\App\CacheLoader:
+    public: true
+
+  test.catalog:
+    alias: cache.catalog
+    public: true
+
+  test.cache_refresh_handler:
+    alias: cache.early_expiration_handler
+    public: true

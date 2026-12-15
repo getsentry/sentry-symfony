@@ -5,8 +5,19 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tests\End2End;
 
 use Doctrine\DBAL\Connection;
+use Sentry\SentryBundle\Tests\End2End\App\CacheLoader;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithTracing;
+use Sentry\SentryBundle\Tests\End2End\App\Messenger\StaticInMemoryTransport;
+use Sentry\SentryBundle\Tracing\Cache\TraceableCacheAdapter;
+use Sentry\State\HubInterface;
+use Sentry\Tracing\TransactionContext;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Cache\Messenger\EarlyExpirationDispatcher;
+use Symfony\Component\Cache\Messenger\EarlyExpirationHandler;
+use Symfony\Component\Cache\Messenger\EarlyExpirationMessage;
+use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Contracts\Cache\CacheInterface;
 
 /**
  * @runTestsInSeparateProcesses
@@ -70,6 +81,52 @@ class TracingCacheEnd2EndTest extends WebTestCase
         $this->assertEquals('cache.get', $span->getOp());
         $this->assertEquals(14, $span->getData('cache.item_size'));
         $this->assertTrue($span->getData('cache.hit'));
+    }
+
+    public function testEarlyExpirationRefreshIsDispatchedToMessenger(): void
+    {
+        if (Kernel::VERSION_ID < 50200 || !class_exists(EarlyExpirationDispatcher::class) || !interface_exists(MessageBusInterface::class)) {
+            $this->markTestSkipped('This test requires Symfony 5.2+ Cache with Messenger support.');
+        }
+
+        $container = self::bootKernel(['debug' => false])->getContainer();
+        $cache = $container->get('test.catalog');
+        $loader = $container->get(CacheLoader::class);
+        $hub = $container->get('test.hub');
+        $this->assertInstanceOf(TraceableCacheAdapter::class, $cache);
+        $this->assertInstanceOf(CacheInterface::class, $cache);
+        $this->assertInstanceOf(CacheLoader::class, $loader);
+        $this->assertInstanceOf(HubInterface::class, $hub);
+        $cache->get('catalog', static function (): string {
+            return 'cached';
+        });
+
+        $transaction = $hub->startTransaction(TransactionContext::make()->setName('catalog'));
+        $hub->setSpan($transaction);
+        try {
+            // Force early recomputation while the item is still a hit.
+            $this->assertSame('cached', $cache->get('catalog', $loader, \INF));
+        } finally {
+            $hub->setSpan(null);
+            $transaction->finish();
+        }
+
+        $this->assertSame(0, $loader->calls);
+        $sent = (new StaticInMemoryTransport())->getSent();
+        $this->assertCount(1, $sent);
+        $message = $sent[0]->getMessage();
+        $this->assertInstanceOf(EarlyExpirationMessage::class, $message);
+        $spans = StubTransport::$events[0]->getSpans();
+        $this->assertCount(1, $spans);
+        $this->assertSame('cache.get', $spans[0]->getOp());
+        $this->assertSame(6, $spans[0]->getData('cache.item_size'));
+        $this->assertNull($spans[0]->getData('cache.hit'));
+
+        $handler = $container->get('test.cache_refresh_handler');
+        $this->assertInstanceOf(EarlyExpirationHandler::class, $handler);
+        $handler($message);
+        $this->assertSame('refreshed', $cache->get('catalog', $loader, 0.0));
+        $this->assertSame(1, $loader->calls);
     }
 
     public function testNonStringItemSize(): void

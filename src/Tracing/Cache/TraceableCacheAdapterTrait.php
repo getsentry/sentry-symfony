@@ -10,7 +10,9 @@ use Sentry\State\HubInterface;
 use Sentry\Tracing\SpanContext;
 use Symfony\Component\Cache\Adapter\AdapterInterface;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
+use Symfony\Component\Cache\Adapter\TraceableAdapter;
 use Symfony\Component\Cache\CacheItem;
+use Symfony\Component\Cache\Messenger\EarlyExpirationDispatcher;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\Cache\ResettableInterface;
 use Symfony\Contracts\Cache\CacheInterface;
@@ -38,6 +40,16 @@ trait TraceableCacheAdapterTrait
      * @var string|null
      */
     protected $namespace;
+
+    /**
+     * @var bool|null Null for pools wrapped outside the container
+     */
+    private $earlyExpiration;
+
+    public function setEarlyExpiration(bool $enabled): void
+    {
+        $this->earlyExpiration = $enabled;
+    }
 
     /**
      * {@inheritdoc}
@@ -272,11 +284,14 @@ trait TraceableCacheAdapterTrait
         try {
             $this->hub->setSpan($getSpan);
 
-            $wasMiss = false;
+            $wasMiss = null;
             $saveStartTimestamp = null;
 
-            try {
-                $value = $this->decoratedAdapter->get($key, static function (CacheItemInterface $item, &$save) use ($callback, &$wasMiss, &$saveStartTimestamp) {
+            // Messenger needs the original callable to resolve its service ID in the worker.
+            // With early expiration disabled (beta = 0), we can still observe hits and writes.
+            if (0.0 === $beta || !$this->usesEarlyExpirationDispatcher()) {
+                $wasMiss = false;
+                $callback = static function (CacheItemInterface $item, &$save) use ($callback, &$wasMiss, &$saveStartTimestamp) {
                     $wasMiss = true;
 
                     $result = $callback($item, $save);
@@ -286,7 +301,11 @@ trait TraceableCacheAdapterTrait
                     }
 
                     return $result;
-                }, $beta, $metadata);
+                };
+            }
+
+            try {
+                $value = $this->decoratedAdapter->get($key, $callback, $beta, $metadata);
             } catch (\Throwable $t) {
                 $getSpan->finish();
                 throw $t;
@@ -295,9 +314,11 @@ trait TraceableCacheAdapterTrait
             $now = microtime(true);
 
             $getData = [
-                'cache.hit' => !$wasMiss,
                 'cache.item_size' => self::getCacheItemSize($value),
             ];
+            if (null !== $wasMiss) {
+                $getData['cache.hit'] = !$wasMiss;
+            }
             $namespace = $this->getCacheNamespace();
             if (null !== $namespace) {
                 $getData['cache.namespace'] = $namespace;
@@ -329,6 +350,49 @@ trait TraceableCacheAdapterTrait
         } finally {
             // We always want to restore the previous parent span.
             $this->hub->setSpan($parentSpan);
+        }
+    }
+
+    private function usesEarlyExpirationDispatcher(): bool
+    {
+        if (null !== $this->earlyExpiration) {
+            return $this->earlyExpiration;
+        }
+
+        if (!class_exists(EarlyExpirationDispatcher::class)) {
+            return false;
+        }
+
+        // Unwrap Symfony's profiler TraceableAdapter to reach the underlying pool's callbackWrapper.
+        $adapter = $this->decoratedAdapter;
+        /** @psalm-suppress RedundantCondition TraceableAdapter::getPool() does not exist in Symfony 5.x */
+        while ($adapter instanceof TraceableAdapter && method_exists($adapter, 'getPool')) {
+            $adapter = $adapter->getPool();
+        }
+
+        if (!method_exists($adapter, 'setCallbackWrapper')) {
+            return false;
+        }
+
+        // Symfony has no getter for the wrapper on manually configured pools.
+        // Leave the original callback intact if the wrapper cannot be inspected.
+        try {
+            $class = (new \ReflectionMethod($adapter, 'setCallbackWrapper'))->getDeclaringClass();
+            $property = $class->getProperty('callbackWrapper');
+            if (\PHP_VERSION_ID < 80100) {
+                $property->setAccessible(true);
+            }
+            if (method_exists($property, 'isInitialized') && !$property->isInitialized($adapter)) {
+                return false;
+            }
+
+            $wrapper = $property->getValue($adapter);
+
+            // Newer versions of Symfony store the dispatcher as a first-class callable.
+            return $wrapper instanceof EarlyExpirationDispatcher
+                || ($wrapper instanceof \Closure && (new \ReflectionFunction($wrapper))->getClosureThis() instanceof EarlyExpirationDispatcher);
+        } catch (\ReflectionException|\Error $exception) {
+            return true;
         }
     }
 
