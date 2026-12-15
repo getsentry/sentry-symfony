@@ -136,6 +136,10 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
               terms: [x-tenant-id]
     ```
 
+- The bundle now applies `sentry.options.data_collection.url_query_params` (and URL credential redaction) to `http_client` breadcrumbs matching Symfony's `Request`, `Redirecting`, and `Response` log formats (both messages and `url` metadata), and keeps status-code-only retry logs. Other `http_client` breadcrumbs are dropped because their messages cannot be filtered reliably.
+
+  Your `before_breadcrumb` callback receives the filtered breadcrumbs, while the original Monolog records are unchanged. Unstructured strings outside those formats—such as exception messages, other breadcrumb channels, and standalone logs—are not filtered automatically. Use `before_breadcrumb`, `before_send`, or `before_send_log` if you need to filter those as well.
+
 - The options below were removed from the configuration of the bundle, together with their attributes in the XML configuration. A configuration that still contains one of them fails when the container is built, with an `Unrecognized option` error for a removed option. The Flex recipe puts the configuration under `when@prod`, so make sure to build the container of that environment after the upgrade, for example with `php bin/console lint:container --env=prod`.
 
 - Removed the `sentry.logger` option. Use the `sentry.options.logger` option instead.

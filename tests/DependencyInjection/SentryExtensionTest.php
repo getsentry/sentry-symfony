@@ -28,6 +28,7 @@ use Sentry\SentryBundle\EventListener\SubRequestListener;
 use Sentry\SentryBundle\EventListener\TracingConsoleListener;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
+use Sentry\SentryBundle\Integration\HttpClientUrlFilter;
 use Sentry\SentryBundle\Integration\IntegrationConfigurator;
 use Sentry\SentryBundle\Monolog\CapturedExceptionTracker;
 use Sentry\SentryBundle\Monolog\PhpErrorHandler;
@@ -544,6 +545,10 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertSame(Options::class, $optionsDefinition->getClass());
         $this->assertEquals($expectedOptions, $optionsDefinition->getArgument(0));
+        $this->assertSame(
+            class_exists(HttpClient::class) ? [HttpClientUrlFilter::class, 'configure'] : null,
+            $optionsDefinition->getConfigurator()
+        );
 
         $integrationConfiguratorDefinition = $container->getDefinition(IntegrationConfigurator::class);
         $expectedIntegrations = [
