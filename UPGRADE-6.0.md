@@ -159,6 +159,8 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
       trace_ignore_status_codes: []
   ```
 
+- Traced cache pools now implement `Symfony\Contracts\Cache\NamespacedPoolInterface` only when the underlying pool supports namespaces. Check `$pool instanceof NamespacedPoolInterface` before calling `withSubNamespace()` on pools that can use different adapters.
+
 - Error events get the name of the active transaction as their `transaction`, for example the one of the request or the console command, and otherwise the path of the request URL. Before, they only had a `transaction` when the `PATH_INFO` server variable was set.
 - The span that was active when a log was recorded is sent as the `span_id` of the log instead of the `sentry.trace.parent_span_id` attribute. `sentry.options.before_send_log` callbacks that read the attribute have to use `Log::getSpanId()`, and searches or alerts in Sentry that filter on the attribute have to be changed.
 - The `Sentry\Monolog\LogsHandler` handler replaces PSR-3 placeholders such as `{user}` with the matching values of the record context, so the body of the log changes from the template to the interpolated message. The template is sent as the `sentry.message.template` attribute and the values as `sentry.message.parameter.<name>` attributes.
