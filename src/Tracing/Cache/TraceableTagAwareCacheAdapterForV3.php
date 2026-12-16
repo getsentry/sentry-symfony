@@ -8,6 +8,7 @@ use Sentry\SentryBundle\Sentry;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\Cache\ResettableInterface;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
 
 /**
@@ -16,12 +17,21 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  *
  * @internal
  */
-final class TraceableTagAwareCacheAdapterForV3 implements TagAwareAdapterInterface, TagAwareCacheInterface, PruneableInterface, ResettableInterface
+class TraceableTagAwareCacheAdapterForV3 implements TagAwareAdapterInterface, TagAwareCacheInterface, PruneableInterface, ResettableInterface
 {
     /**
      * @phpstan-use TraceableCacheAdapterTrait<TagAwareAdapterInterface>
      */
     use TraceableCacheAdapterTrait;
+
+    public static function create(Sentry $sentry, TagAwareAdapterInterface $decoratedAdapter): self
+    {
+        if ($decoratedAdapter instanceof NamespacedPoolInterface) {
+            return new TraceableTagAwareCacheAdapterForV3WithNamespace($sentry, $decoratedAdapter);
+        }
+
+        return new self($sentry, $decoratedAdapter);
+    }
 
     /**
      * @param Sentry                   $sentry

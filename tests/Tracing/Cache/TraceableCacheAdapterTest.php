@@ -29,15 +29,15 @@ final class TraceableCacheAdapterTest extends AbstractTraceableCacheAdapterTest
         return AdapterInterface::class;
     }
 
-    public function testNamespacePoolImplementation(): void
+    public function testPlainAdapterDoesNotAdvertiseNamespaces(): void
     {
         if (!interface_exists(NamespacedPoolInterface::class)) {
-            $this->markTestSkipped('NamespacedPoolInterface does not exists.');
+            $this->markTestSkipped('Namespaced caches are not supported by this Symfony version.');
         }
 
         $decoratedAdapter = $this->createMock(static::getAdapterClassFqcn());
         $adapter = $this->createCacheAdapter($decoratedAdapter);
 
-        static::assertInstanceOf(NamespacedPoolInterface::class, $adapter);
+        static::assertNotInstanceOf(NamespacedPoolInterface::class, $adapter);
     }
 }

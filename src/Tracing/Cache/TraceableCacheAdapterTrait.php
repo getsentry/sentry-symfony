@@ -34,7 +34,7 @@ trait TraceableCacheAdapterTrait
      *
      * @phpstan-var T
      */
-    private $decoratedAdapter;
+    protected $decoratedAdapter;
 
     /**
      * @var string|null
@@ -93,7 +93,7 @@ trait TraceableCacheAdapterTrait
     {
         return $this->traceFunction('cache.remove', function () use ($key): bool {
             if (!$this->decoratedAdapter instanceof CacheInterface) {
-                throw new \BadMethodCallException(\sprintf('The %s::delete() method is not supported because the decorated adapter does not implement the "%s" interface.', self::class, CacheInterface::class));
+                throw new \BadMethodCallException(\sprintf('The %s::delete() method is not supported because the decorated adapter does not implement the "%s" interface.', static::class, CacheInterface::class));
             }
 
             return $this->decoratedAdapter->delete($key);
@@ -264,7 +264,7 @@ trait TraceableCacheAdapterTrait
     private function traceGet(string $key, callable $callback, ?float $beta = null, ?array &$metadata = null)
     {
         if (!$this->decoratedAdapter instanceof CacheInterface) {
-            throw new \BadMethodCallException(\sprintf('The %s::get() method is not supported because the decorated adapter does not implement the "%s" interface.', self::class, CacheInterface::class));
+            throw new \BadMethodCallException(\sprintf('The %s::get() method is not supported because the decorated adapter does not implement the "%s" interface.', static::class, CacheInterface::class));
         }
         $parentSpan = $this->sentry->getSpan();
 

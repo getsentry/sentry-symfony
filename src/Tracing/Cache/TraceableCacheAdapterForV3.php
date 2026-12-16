@@ -9,6 +9,7 @@ use Symfony\Component\Cache\Adapter\AdapterInterface;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\Cache\ResettableInterface;
 use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 
 /**
  * This implementation of a cache adapter supports the distributed tracing
@@ -16,12 +17,21 @@ use Symfony\Contracts\Cache\CacheInterface;
  *
  * @internal
  */
-final class TraceableCacheAdapterForV3 implements AdapterInterface, CacheInterface, PruneableInterface, ResettableInterface
+class TraceableCacheAdapterForV3 implements AdapterInterface, CacheInterface, PruneableInterface, ResettableInterface
 {
     /**
      * @phpstan-use TraceableCacheAdapterTrait<AdapterInterface>
      */
     use TraceableCacheAdapterTrait;
+
+    public static function create(Sentry $sentry, AdapterInterface $decoratedAdapter): self
+    {
+        if ($decoratedAdapter instanceof NamespacedPoolInterface) {
+            return new TraceableCacheAdapterForV3WithNamespace($sentry, $decoratedAdapter);
+        }
+
+        return new self($sentry, $decoratedAdapter);
+    }
 
     /**
      * @param Sentry           $sentry
