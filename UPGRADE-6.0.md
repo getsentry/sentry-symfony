@@ -1,7 +1,7 @@
 # Upgrade 5.x to 6.0
 
 This version adds support for the underlying [Sentry PHP SDK v5.0](https://github.com/getsentry/sentry-php).
-Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getsentry/sentry-php/blob/5.x/UPGRADE-5.0.md) guide for a complete list of breaking changes.
+Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getsentry/sentry-php/blob/master/UPGRADE-5.0.md) guide for a complete list of breaking changes.
 
 - Composer 2 is required. The bundle reads the version of your application through the Composer runtime API, and `jean85/pretty-package-versions` is no longer a dependency of the bundle. If your code relies on that package, require it in your own `composer.json`.
 
@@ -173,7 +173,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 - Removed the legacy `Sentry\SentryBundle\EventListener\ConsoleCommandListener` service alias; use `Sentry\SentryBundle\EventListener\ConsoleListener` instead.
 - `Sentry\SentryBundle\Command\SentryTestCommand` and `Sentry\SentryBundle\EventListener\ConsoleListener` are now `final`.
 
-- The [PHP SDK upgrade guide](https://github.com/getsentry/sentry-php/blob/5.x/UPGRADE-5.0.md) has the complete list of the changes to the APIs of the PHP SDK. These are the ones Symfony applications run into most often:
+- The [PHP SDK upgrade guide](https://github.com/getsentry/sentry-php/blob/master/UPGRADE-5.0.md) has the complete list of the changes to the APIs of the PHP SDK. These are the ones Symfony applications run into most often:
 
   - `SentrySdk::getCurrentHub()` and `Sentry\State\HubAdapter` were removed. Use the `\Sentry\...()` functions or `SentrySdk::getClient()`.
   - `getClient()` never returns `null`. When no client is configured it returns a `Sentry\NoOpClient`.
