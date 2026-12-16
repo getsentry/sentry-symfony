@@ -145,11 +145,11 @@ final class SentryExtension extends ConfigurableExtension
             });
         }
 
-        if (isset($options['logger'])) {
+        if (\is_string($options['logger'] ?? null)) {
             $options['logger'] = new Reference($options['logger']);
         }
 
-        if (isset($options['traces_sampler'])) {
+        if (\is_string($options['traces_sampler'] ?? null)) {
             $options['traces_sampler'] = new Reference($options['traces_sampler']);
         }
 
@@ -157,31 +157,31 @@ final class SentryExtension extends ConfigurableExtension
             $options['profiles_sampler'] = new Reference($options['profiles_sampler']);
         }
 
-        if (isset($options['before_send'])) {
+        if (\is_string($options['before_send'] ?? null)) {
             $options['before_send'] = new Reference($options['before_send']);
         }
 
-        if (isset($options['before_send_transaction'])) {
+        if (\is_string($options['before_send_transaction'] ?? null)) {
             $options['before_send_transaction'] = new Reference($options['before_send_transaction']);
         }
 
-        if (isset($options['before_send_check_in'])) {
+        if (\is_string($options['before_send_check_in'] ?? null)) {
             $options['before_send_check_in'] = new Reference($options['before_send_check_in']);
         }
 
-        if (isset($options['before_send_metrics'])) {
+        if (\is_string($options['before_send_metrics'] ?? null)) {
             $options['before_send_metrics'] = new Reference($options['before_send_metrics']);
         }
 
-        if (isset($options['before_send_log'])) {
+        if (\is_string($options['before_send_log'] ?? null)) {
             $options['before_send_log'] = new Reference($options['before_send_log']);
         }
 
-        if (isset($options['before_breadcrumb'])) {
+        if (\is_string($options['before_breadcrumb'] ?? null)) {
             $options['before_breadcrumb'] = new Reference($options['before_breadcrumb']);
         }
 
-        if (isset($options['before_send_metric'])) {
+        if (\is_string($options['before_send_metric'] ?? null)) {
             $options['before_send_metric'] = new Reference($options['before_send_metric']);
         }
 
@@ -191,11 +191,11 @@ final class SentryExtension extends ConfigurableExtension
             }, $options['class_serializers']);
         }
 
-        if (isset($options['transport'])) {
+        if (\is_string($options['transport'] ?? null)) {
             $options['transport'] = new Reference($options['transport']);
         }
 
-        if (isset($options['http_client'])) {
+        if (\is_string($options['http_client'] ?? null)) {
             $options['http_client'] = new Reference($options['http_client']);
         }
 
@@ -221,9 +221,11 @@ final class SentryExtension extends ConfigurableExtension
             ->setPublic(false)
             ->setArgument(0, new Reference('sentry.client.options'));
 
-        $loggerReference = null === $config['logger']
+        /** @var string|null $logger */
+        $logger = $config['logger'];
+        $loggerReference = null === $logger
             ? new Reference(NullLogger::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE)
-            : new Reference($config['logger']);
+            : new Reference($logger);
 
         $clientBuilderDefinition = (new Definition(ClientBuilder::class))
             ->setArgument(0, new Reference('sentry.client.options'))
