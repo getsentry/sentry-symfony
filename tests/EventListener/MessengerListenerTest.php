@@ -93,7 +93,7 @@ final class MessengerListenerTest extends TestCase
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->sentry, true, false, false);
+        $listener = new MessengerListener($this->sentry, true, false);
         $listener->handleWorkerMessageFailedEvent($event);
 
         $sentryEvent = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
@@ -225,7 +225,7 @@ final class MessengerListenerTest extends TestCase
                 ->method('flush');
         }
 
-        $listener = new MessengerListener($this->sentry, $captureSoftFails, false, false);
+        $listener = new MessengerListener($this->sentry, $captureSoftFails, false);
         $listener->handleWorkerMessageFailedEvent($event);
     }
 
@@ -272,39 +272,11 @@ final class MessengerListenerTest extends TestCase
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->sentry, true, false, false);
+        $listener = new MessengerListener($this->sentry, true, false);
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent(Envelope::wrap((object) []), 'receiver'));
     }
 
-    public function testIsolateBreadcrumbsByMessagePushAndPopScopeWhenEnabled(): void
-    {
-        if (!$this->supportsMessenger()) {
-            $this->markTestSkipped('Messenger not supported in this environment.');
-        }
-
-        // Received event should push
-        $this->sentry->expects($this->once())
-            ->method('pushIsolationScope');
-
-        // Handled event should pop
-        $this->sentry->expects($this->once())
-            ->method('popIsolationScope');
-
-        $this->sentry->expects($this->once())
-            ->method('getClient')
-            ->willReturn($this->client);
-
-        $this->client->expects($this->once())
-            ->method('flush');
-
-        $listener = new MessengerListener($this->sentry, true, true, false);
-
-        $envelope = Envelope::wrap((object) []);
-        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
-        $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
-    }
-
-    public function testIsolateBreadcrumbsByMessageDoesNotPushOrPopWhenDisabled(): void
+    public function testDoesNotPushOrPopScopeWhenContextIsolationIsDisabled(): void
     {
         if (!$this->supportsMessenger()) {
             $this->markTestSkipped('Messenger not supported in this environment.');
@@ -323,45 +295,11 @@ final class MessengerListenerTest extends TestCase
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->sentry, true, false, false);
+        $listener = new MessengerListener($this->sentry, true, false);
 
         $envelope = Envelope::wrap((object) []);
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
-    }
-
-    public function testIsolateBreadcrumbsByMessagePopsAfterFailureWhenEnabled(): void
-    {
-        if (!$this->supportsMessenger()) {
-            $this->markTestSkipped('Messenger not supported in this environment.');
-        }
-
-        $this->sentry->expects($this->once())
-            ->method('pushIsolationScope');
-
-        $this->sentry->expects($this->once())
-            ->method('popIsolationScope');
-
-        $this->sentry->expects($this->once())
-            ->method('withIsolationScope')
-            ->willReturnCallback(static function (callable $callback): void {
-                $callback(new IsolationScope());
-            });
-
-        $this->sentry->expects($this->once())
-            ->method('getClient')
-            ->willReturn($this->client);
-
-        $this->client->expects($this->once())
-            ->method('flush');
-
-        $listener = new MessengerListener($this->sentry, true, true, false);
-        $envelope = Envelope::wrap((object) []);
-
-        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
-
-        $event = $this->getMessageFailedEvent($envelope, 'receiver', new \Exception('boom'), false);
-        $listener->handleWorkerMessageFailedEvent($event);
     }
 
     public function testSkippedMessagePopsScopeOnceWithoutFlushingClient(): void
@@ -370,11 +308,14 @@ final class MessengerListenerTest extends TestCase
             $this->markTestSkipped('Messenger not supported in this environment.');
         }
 
+        SentrySdk::init();
+        SentrySdk::startContext();
+
         $this->sentry->expects($this->once())->method('pushIsolationScope');
         $this->sentry->expects($this->once())->method('popIsolationScope');
         $this->sentry->expects($this->never())->method('getClient');
 
-        $listener = new MessengerListener($this->sentry, true, true, false);
+        $listener = new MessengerListener($this->sentry);
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $event = new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'receiver');
 
@@ -392,7 +333,7 @@ final class MessengerListenerTest extends TestCase
 
         SentrySdk::init();
         $globalContext = SentrySdk::getCurrentRuntimeContext();
-        $listener = new MessengerListener($this->sentry, true, false, false);
+        $listener = new MessengerListener($this->sentry, true, false);
         $envelope = Envelope::wrap((object) []);
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
@@ -474,7 +415,7 @@ final class MessengerListenerTest extends TestCase
         SentrySdk::init();
         SentrySdk::startContext();
         $outerContext = SentrySdk::getCurrentRuntimeContext();
-        $listener = new MessengerListener($this->sentry, true, true, true);
+        $listener = new MessengerListener($this->sentry, true, true);
         $envelope = Envelope::wrap((object) []);
 
         $this->sentry->expects($this->once())->method('pushIsolationScope');
@@ -495,7 +436,7 @@ final class MessengerListenerTest extends TestCase
         SentrySdk::init();
         SentrySdk::startContext();
         $outerContext = SentrySdk::getCurrentRuntimeContext();
-        $listener = new MessengerListener($this->sentry, false, true, true);
+        $listener = new MessengerListener($this->sentry, false, true);
         $envelope = Envelope::wrap((object) []);
 
         $this->sentry->expects($this->once())->method('pushIsolationScope');

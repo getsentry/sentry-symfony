@@ -277,7 +277,7 @@ class End2EndTest extends WebTestCase
         $this->assertNoEventWasCaptured();
     }
 
-    public function testIsolateBreadcrumbsByMessage(): void
+    public function testMessengerIsolatesBreadcrumbsByMessageByDefault(): void
     {
         $this->skipIfMessengerIsMissing();
 
