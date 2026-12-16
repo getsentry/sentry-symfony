@@ -69,7 +69,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 - The PHP SDK removed the `Sentry\Monolog\Handler` class. Use the `Sentry\Monolog\LogsHandler` handler to send the records as Sentry logs, or the `Sentry\Monolog\LogToSentryIssueHandler` and `Sentry\Monolog\ExceptionToSentryIssueHandler` handlers to send them as Sentry issues. The constructors of these handlers and of `Sentry\Monolog\BreadcrumbHandler` no longer take a hub:
 
   ```yaml
-  // config/packages/sentry.yaml
+  # config/packages/sentry.yaml
 
   services:
     Sentry\Monolog\LogToSentryIssueHandler:
@@ -87,7 +87,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
 - Removed `Sentry\SentryBundle\Monolog\LogsHandler`. Use `Sentry\Monolog\LogsHandler` directly instead, which now accepts Monolog level constants, `Monolog\Level` enum values, PSR-3 log level strings, and `Sentry\Logs\LogLevel` instances (invalid levels now throw an exception instead of falling back to `INFO`). Because `Sentry\Monolog\LogsHandler` and `Sentry\Monolog\LogToSentryIssueHandler` skip records containing a `\Throwable` in `context['exception']`, pair them with `Sentry\Monolog\ExceptionToSentryIssueHandler` if you also want logged exceptions captured as Sentry issues.
 
-- `buffer` handlers of the MonologBundle are now flushed before the scope of the request or command ends when they wrap a `Sentry\Monolog\LogToSentryIssueHandler` or `Sentry\Monolog\ExceptionToSentryIssueHandler` handler.
+- `buffer` handlers of the MonologBundle are now flushed before the scope of the request or command ends when they wrap a `Sentry\Monolog\LogToSentryIssueHandler` or `Sentry\Monolog\ExceptionToSentryIssueHandler` handler. Wrap each handler directly in its own `buffer` handler (rather than via a `group` handler) so `BufferFlushPass` can detect and flush it.
 
 - Removed the `sentry.options.send_default_pii` option and the legacy data collection it controlled. The `sentry.options.data_collection` option now always decides which data is collected automatically, and a `null` value applies the default of every option instead of keeping the legacy options.
 
@@ -103,7 +103,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
   To restrict the collection to roughly what `send_default_pii: false` collected before, opt out of these categories:
 
   ```yaml
-  // config/packages/sentry.yaml
+  # config/packages/sentry.yaml
 
   sentry:
     options:
@@ -125,7 +125,7 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
   - The `X-Forwarded-For` and `X-Real-IP` request headers are no longer filtered by default, and the `Cookie` and `Set-Cookie` headers are no longer part of the collected headers. To filter additional headers, add terms to the deny list, a header is filtered if its name contains one of the terms:
 
     ```yaml
-    // config/packages/sentry.yaml
+    # config/packages/sentry.yaml
 
     sentry:
       options:
