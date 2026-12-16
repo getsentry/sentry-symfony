@@ -58,6 +58,7 @@ use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
+use Symfony\Component\Messenger\Event\WorkerRunningEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Event\FailureEvent;
 use Symfony\Component\Scheduler\Event\PostRunEvent;
@@ -191,6 +192,11 @@ abstract class SentryExtensionTest extends TestCase
                     'event' => WorkerMessageReceivedEvent::class,
                     'method' => 'handleWorkerMessageReceivedEvent',
                     'priority' => 50,
+                ],
+                [
+                    'event' => WorkerRunningEvent::class,
+                    'method' => 'handleWorkerRunningEvent',
+                    'priority' => 512,
                 ],
             ],
         ], $definition->getTags());
