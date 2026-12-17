@@ -10,10 +10,11 @@ use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\LoginListener;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\UserWithIdentifierStub;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\UserWithoutIdentifierStub;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\UserDataBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
@@ -36,9 +37,9 @@ use Symfony\Component\Security\Http\Event\LoginSuccessEvent;
 final class LoginListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var MockObject&TokenStorageInterface
@@ -52,9 +53,9 @@ final class LoginListenerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
+        $this->sentry = $this->createMock(Sentry::class);
         $this->tokenStorage = $this->createMock(TokenStorageInterface::class);
-        $this->listener = new LoginListener($this->hub, $this->tokenStorage);
+        $this->listener = new LoginListener($this->sentry, $this->tokenStorage);
     }
 
     /**
@@ -63,19 +64,19 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEvent(TokenInterface $token, ?UserDataBag $user, ?UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => true]));
+            ->willReturn(new Options());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
-            ->method('configureScope')
+        $this->sentry->expects($this->once())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -94,7 +95,7 @@ final class LoginListenerTest extends TestCase
             $this->getMainRequestType()
         ));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -109,19 +110,19 @@ final class LoginListenerTest extends TestCase
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event does not exist.');
         }
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => true]));
+            ->willReturn(new Options());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
-            ->method('configureScope')
+        $this->sentry->expects($this->once())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -139,7 +140,7 @@ final class LoginListenerTest extends TestCase
             'main'
         ));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -155,19 +156,19 @@ final class LoginListenerTest extends TestCase
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event exists.');
         }
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => true]));
+            ->willReturn(new Options());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
-            ->method('configureScope')
+        $this->sentry->expects($this->once())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -178,7 +179,7 @@ final class LoginListenerTest extends TestCase
 
         $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent($token));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -346,7 +347,7 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEventReadsTheTokenOnceAnEventIsCapturedIfTheSessionIsNotStarted(): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setUser(UserDataBag::createFromUserIpAddress('127.0.0.1'));
         $this->expectScope($scope);
 
@@ -359,12 +360,12 @@ final class LoginListenerTest extends TestCase
                 : new AuthenticatedTokenStub(new UserWithIdentifierStub()));
         });
 
-        $listener = new LoginListener($this->hub, $tokenStorage);
+        $listener = new LoginListener($this->sentry, $tokenStorage);
         $listener->handleKernelRequestEvent($this->createRequestEventWithPreviousSession(false));
 
         $this->assertCount(0, $initializerCalls);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertCount(1, $initializerCalls);
         $this->assertNotNull($event);
@@ -374,7 +375,7 @@ final class LoginListenerTest extends TestCase
 
     public function testHandleKernelRequestEventKeepsTheEventIfTheTokenCannotBeRead(): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope);
 
         $this->tokenStorage->expects($this->once())
@@ -383,7 +384,7 @@ final class LoginListenerTest extends TestCase
 
         $this->listener->handleKernelRequestEvent($this->createRequestEventWithPreviousSession(false));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertNull($event->getUser());
@@ -391,7 +392,7 @@ final class LoginListenerTest extends TestCase
 
     public function testHandleKernelRequestEventReadsTheTokenIfTheSessionIsStarted(): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope);
 
         $this->tokenStorage->expects($this->once())
@@ -411,7 +412,7 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEventIfTheSessionIsNotStarted(TokenInterface $token, ?UserDataBag $user, ?UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope);
 
         $this->tokenStorage->expects(null === $user ? $this->once() : $this->never())
@@ -424,7 +425,7 @@ final class LoginListenerTest extends TestCase
 
         $this->listener->handleKernelRequestEvent($this->createRequestEventWithPreviousSession(false));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -432,7 +433,7 @@ final class LoginListenerTest extends TestCase
 
     public function testHandleKernelRequestEventDoesNothingIfTokenIsNotSetAndTheSessionIsNotStarted(): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope);
 
         $this->tokenStorage->expects($this->once())
@@ -441,7 +442,7 @@ final class LoginListenerTest extends TestCase
 
         $this->listener->handleKernelRequestEvent($this->createRequestEventWithPreviousSession(false));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertNull($event->getUser());
@@ -452,7 +453,7 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEventRespectsUserInfoOptionIfTheSessionIsNotStarted(Options $options, ?UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope, $options);
 
         $this->tokenStorage->expects(null !== $expectedUser ? $this->once() : $this->never())
@@ -463,7 +464,7 @@ final class LoginListenerTest extends TestCase
 
         $this->listener->handleKernelRequestEvent($this->createRequestEventWithPreviousSession(false));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -471,7 +472,7 @@ final class LoginListenerTest extends TestCase
 
     public function testHandleKernelRequestEventResolvesTheUserOnceTheSessionIsStarted(): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setUser(UserDataBag::createFromUserIpAddress('127.0.0.1'));
         $this->expectScope($scope);
 
@@ -502,7 +503,7 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEventRespectsUserInfoOptionOnceTheSessionIsStarted(Options $options, ?UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $this->expectScope($scope, $options);
 
         $this->tokenStorage->expects(null !== $expectedUser ? $this->once() : $this->never())
@@ -525,19 +526,19 @@ final class LoginListenerTest extends TestCase
      */
     public function testHandleKernelRequestEventRespectsUserInfoOption(Options $options, ?UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
             ->willReturn($options);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->any())
-            ->method('configureScope')
+        $this->sentry->expects($this->any())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
@@ -554,7 +555,7 @@ final class LoginListenerTest extends TestCase
             $this->getMainRequestType()
         ));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -565,18 +566,13 @@ final class LoginListenerTest extends TestCase
      */
     public function userInfoOptionDataProvider(): \Generator
     {
-        yield 'options.send_default_pii = FALSE' => [
-            new Options(['send_default_pii' => false]),
-            null,
-        ];
-
-        yield 'data_collection.user_info defaults to TRUE && options.send_default_pii = FALSE' => [
-            new Options(['send_default_pii' => false, 'data_collection' => []]),
+        yield 'data_collection.user_info defaults to TRUE' => [
+            new Options(),
             new UserDataBag('foo_user'),
         ];
 
-        yield 'data_collection.user_info = FALSE && options.send_default_pii = TRUE' => [
-            new Options(['send_default_pii' => true, 'data_collection' => ['user_info' => false]]),
+        yield 'data_collection.user_info = FALSE' => [
+            new Options(['data_collection' => ['user_info' => false]]),
             null,
         ];
     }
@@ -587,11 +583,11 @@ final class LoginListenerTest extends TestCase
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event does not exist.');
         }
 
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getClient');
 
-        $this->hub->expects($this->never())
-            ->method('configureScope');
+        $this->sentry->expects($this->never())
+            ->method('configureIsolationScope');
 
         $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
             $this->createMock(AuthenticatorInterface::class),
@@ -603,41 +599,7 @@ final class LoginListenerTest extends TestCase
         ));
     }
 
-    public function testHandleLoginSuccessEventDoesNothingIfClientIsNotSetOnHub(): void
-    {
-        if (!class_exists(LoginSuccessEvent::class)) {
-            $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event does not exist.');
-        }
-
-        $this->hub->expects($this->once())
-            ->method('getClient')
-            ->willReturn(null);
-
-        $this->hub->expects($this->never())
-            ->method('configureScope');
-
-        if (version_compare(Kernel::VERSION, '5.4', '<')) {
-            $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
-                $this->createMock(AuthenticatorInterface::class),
-                new SelfValidatingPassport(new UserBadge('foo_passport_user')),
-                new LegacyAuthenticatedTokenStub(new UserWithIdentifierStub()),
-                new Request(),
-                null,
-                'main'
-            ));
-        } else {
-            $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
-                $this->createMock(AuthenticatorInterface::class),
-                new SelfValidatingPassport(new UserBadge('foo_passport_user')),
-                new AuthenticatedTokenStub(new UserWithIdentifierStub()),
-                new Request(),
-                null,
-                'main'
-            ));
-        }
-    }
-
-    public function testHandleLoginSuccessEventDoesNothingIfSendingDefaultPiiIsDisabled(): void
+    public function testHandleLoginSuccessEventDoesNothingIfUserInfoIsNotCollected(): void
     {
         if (!class_exists(LoginSuccessEvent::class)) {
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event does not exist.');
@@ -646,14 +608,14 @@ final class LoginListenerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => false]));
+            ->willReturn(new Options(['data_collection' => ['user_info' => false]]));
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->never())
-            ->method('configureScope');
+        $this->sentry->expects($this->never())
+            ->method('configureIsolationScope');
 
         if (version_compare(Kernel::VERSION, '5.4', '<')) {
             $this->listener->handleLoginSuccessEvent(new LoginSuccessEvent(
@@ -682,36 +644,16 @@ final class LoginListenerTest extends TestCase
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event exists.');
         }
 
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getClient');
 
-        $this->hub->expects($this->never())
-            ->method('configureScope');
+        $this->sentry->expects($this->never())
+            ->method('configureIsolationScope');
 
         $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new UnauthenticatedTokenStub()));
     }
 
-    public function testHandleAuthenticationSuccessEventDoesNothingIfClientIsNotSetOnHub(): void
-    {
-        if (class_exists(LoginSuccessEvent::class)) {
-            $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event exists.');
-        }
-
-        $this->hub->expects($this->once())
-            ->method('getClient')
-            ->willReturn(null);
-
-        $this->hub->expects($this->never())
-            ->method('configureScope');
-
-        if (version_compare(Kernel::VERSION, '5.4', '<')) {
-            $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new LegacyAuthenticatedTokenStub(new UserWithIdentifierStub())));
-        } else {
-            $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new AuthenticatedTokenStub(new UserWithIdentifierStub())));
-        }
-    }
-
-    public function testHandleAuthenticationSuccessEventDoesNothingIfSendingDefaultPiiIsDisabled(): void
+    public function testHandleAuthenticationSuccessEventDoesNothingIfUserInfoIsNotCollected(): void
     {
         if (class_exists(LoginSuccessEvent::class)) {
             $this->markTestSkipped('This test is incompatible with versions of Symfony where the LoginSuccessEvent event exists.');
@@ -720,14 +662,14 @@ final class LoginListenerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->once())
             ->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => false]));
+            ->willReturn(new Options(['data_collection' => ['user_info' => false]]));
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->never())
-            ->method('configureScope');
+        $this->sentry->expects($this->never())
+            ->method('configureIsolationScope');
 
         if (version_compare(Kernel::VERSION, '5.4', '<')) {
             $this->listener->handleAuthenticationSuccessEvent(new AuthenticationSuccessEvent(new LegacyAuthenticatedTokenStub(new UserWithIdentifierStub())));
@@ -736,19 +678,19 @@ final class LoginListenerTest extends TestCase
         }
     }
 
-    private function expectScope(Scope $scope, ?Options $options = null): void
+    private function expectScope(IsolationScope $scope, ?Options $options = null): void
     {
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->any())
             ->method('getOptions')
-            ->willReturn($options ?? new Options(['send_default_pii' => true]));
+            ->willReturn($options ?? new Options());
 
-        $this->hub->expects($this->any())
+        $this->sentry->expects($this->any())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
-            ->method('configureScope')
+        $this->sentry->expects($this->once())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });

@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tests\End2End;
 
-use Sentry\Event;
-use Sentry\SentryBundle\Tests\End2End\App\KernelWithTraceIgnoreStatusCodes;
+use Sentry\EventType;
+use Sentry\SentryBundle\Tests\End2End\App\KernelWithExtraConfig;
 use Symfony\Bundle\FrameworkBundle\Client;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\KernelInterface;
 
 if (!class_exists(KernelBrowser::class) && class_exists(Client::class)) {
     class_alias(Client::class, KernelBrowser::class);
@@ -20,9 +21,14 @@ if (!class_exists(KernelBrowser::class) && class_exists(Client::class)) {
  */
 class TraceIgnoreStatusCodesEnd2EndTest extends WebTestCase
 {
-    protected static function getKernelClass(): string
+    /**
+     * @param array{extra_config_files?: list<string>} $options
+     */
+    protected static function createKernel(array $options = []): KernelInterface
     {
-        return KernelWithTraceIgnoreStatusCodes::class;
+        return new KernelWithExtraConfig(array_merge([
+            __DIR__ . '/App/tracing.yml',
+        ], $options['extra_config_files'] ?? []));
     }
 
     protected function setUp(): void
@@ -32,11 +38,62 @@ class TraceIgnoreStatusCodesEnd2EndTest extends WebTestCase
         StubTransport::$events = [];
     }
 
+    /**
+     * @dataProvider defaultStatusCodesDataProvider
+     */
+    public function testDefaultStatusCodeFiltering(int $statusCode, bool $shouldSend): void
+    {
+        $client = static::createClient();
+
+        $client->request('GET', '/tracing/status-code/' . $statusCode);
+
+        $response = $client->getResponse();
+
+        $this->assertInstanceOf(Response::class, $response);
+        $this->assertSame($statusCode, $response->getStatusCode());
+        $this->assertCount($shouldSend ? 1 : 0, StubTransport::$events);
+        if ($shouldSend) {
+            $this->assertSame(EventType::transaction(), StubTransport::$events[0]->getType());
+        }
+    }
+
+    public static function defaultStatusCodesDataProvider(): \Generator
+    {
+        yield [300, true];
+        yield [301, false];
+        yield [302, true];
+        yield [304, true];
+        yield [305, false];
+        yield [399, false];
+        yield [400, true];
+        yield [401, false];
+        yield [404, false];
+        yield [405, true];
+    }
+
+    public function testTransactionWithNotFoundStatusCodeIsSentWhenNoStatusCodesAreIgnored(): void
+    {
+        $client = static::createClient([
+            'extra_config_files' => [__DIR__ . '/App/trace_ignore_status_codes_empty.yml'],
+        ]);
+
+        $client->request('GET', '/tracing/status-code/404');
+
+        $response = $client->getResponse();
+
+        $this->assertInstanceOf(Response::class, $response);
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertCount(1, StubTransport::$events, 'Wrong number of events captured');
+        $this->assertSame(EventType::transaction(), StubTransport::$events[0]->getType(), 'The captured event is not a transaction');
+    }
+
     public function testTransactionWithIgnoredStatusCodeIsNotSent(): void
     {
-        $client = static::createClient(['debug' => false]);
+        $client = static::createClient([
+            'extra_config_files' => [__DIR__ . '/App/trace_ignore_status_codes.yml'],
+        ]);
 
-        $client->request('GET', '/tracing/not-found');
+        $client->request('GET', '/tracing/status-code/404');
 
         $response = $client->getResponse();
 
@@ -47,9 +104,11 @@ class TraceIgnoreStatusCodesEnd2EndTest extends WebTestCase
 
     public function testTransactionWithIgnoredStatusCodeRangeIsNotSent(): void
     {
-        $client = static::createClient(['debug' => false]);
+        $client = static::createClient([
+            'extra_config_files' => [__DIR__ . '/App/trace_ignore_status_codes.yml'],
+        ]);
 
-        $client->request('GET', '/tracing/status-code-in-ignored-range');
+        $client->request('GET', '/tracing/status-code/599');
 
         $response = $client->getResponse();
 
@@ -58,22 +117,19 @@ class TraceIgnoreStatusCodesEnd2EndTest extends WebTestCase
         $this->assertCount(0, StubTransport::$events, 'Transaction with a status code in an ignored range should not be sent');
     }
 
-    public function testTransactionWithNonIgnoredStatusCodeIsSent(): void
+    public function testCustomStatusCodesReplaceTheDefaults(): void
     {
-        $client = static::createClient(['debug' => false]);
+        $client = static::createClient([
+            'extra_config_files' => [__DIR__ . '/App/trace_ignore_status_codes.yml'],
+        ]);
 
-        $client->request('GET', '/tracing/ping-database');
+        $client->request('GET', '/tracing/status-code/401');
 
         $response = $client->getResponse();
 
         $this->assertInstanceOf(Response::class, $response);
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(401, $response->getStatusCode());
         $this->assertCount(1, StubTransport::$events, 'Wrong number of events captured');
-
-        $tracingEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
-            return null !== $event->getTransaction();
-        }));
-
-        $this->assertCount(1, $tracingEvents, 'Wrong number of tracing events captured');
+        $this->assertSame(EventType::transaction(), StubTransport::$events[0]->getType());
     }
 }

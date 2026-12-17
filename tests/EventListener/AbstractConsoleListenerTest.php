@@ -6,13 +6,12 @@ namespace Sentry\SentryBundle\Tests\EventListener;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\Options;
 use Sentry\SentryBundle\EventListener\ConsoleListener;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\SentryBundle\Sentry;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleErrorEvent;
@@ -28,13 +27,13 @@ use Symfony\Component\Console\Output\NullOutput;
 abstract class AbstractConsoleListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
+        $this->sentry = $this->createMock(Sentry::class);
     }
 
     /**
@@ -46,16 +45,16 @@ abstract class AbstractConsoleListenerTest extends TestCase
     public function testHandleConsoleCommandEvent(ConsoleCommandEvent $consoleEvent, array $expectedTags, array $expectedExtra): void
     {
         $listenerClass = static::getListenerClass();
-        $scope = new Scope();
-        $listener = new $listenerClass($this->hub);
+        $scope = new IsolationScope();
+        $listener = new $listenerClass($this->sentry);
 
-        $this->hub->expects($this->once())
-            ->method('pushScope')
+        $this->sentry->expects($this->once())
+            ->method('pushIsolationScope')
             ->willReturn($scope);
 
         $listener->handleConsoleCommandEvent($consoleEvent);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame($expectedTags, $event->getTags());
@@ -85,8 +84,14 @@ abstract class AbstractConsoleListenerTest extends TestCase
             [],
         ];
 
+        $command = new Command('foo:bar');
+        $command->setDefinition(new InputDefinition([
+            new InputArgument('command'),
+            new InputOption('foo', null, InputOption::VALUE_REQUIRED),
+        ]));
+
         yield [
-            new ConsoleCommandEvent(new Command('foo:bar'), new ArgvInput(['bin/console', 'foo:bar', '--foo=bar']), new NullOutput()),
+            new ConsoleCommandEvent($command, new ArgvInput(['bin/console', 'foo:bar', '--foo=bar']), new NullOutput()),
             ['console.command' => 'foo:bar'],
             ['Full command' => "'foo:bar' --foo=bar"],
         ];
@@ -97,21 +102,14 @@ abstract class AbstractConsoleListenerTest extends TestCase
      *
      * @dataProvider handleConsoleCommandEventFiltersSensitiveValuesDataProvider
      */
-    public function testHandleConsoleCommandEventFiltersSensitiveValues(Options $options, array $argv, string $expectedFullCommand): void
+    public function testHandleConsoleCommandEventFiltersSensitiveValues(array $argv, string $expectedFullCommand): void
     {
         $listenerClass = static::getListenerClass();
-        $scope = new Scope();
-        $listener = new $listenerClass($this->hub);
+        $scope = new IsolationScope();
+        $listener = new $listenerClass($this->sentry);
 
-        $client = $this->createMock(ClientInterface::class);
-        $client->method('getOptions')
-            ->willReturn($options);
-
-        $this->hub->method('getClient')
-            ->willReturn($client);
-
-        $this->hub->expects($this->once())
-            ->method('pushScope')
+        $this->sentry->expects($this->once())
+            ->method('pushIsolationScope')
             ->willReturn($scope);
 
         $command = new Command('app:import');
@@ -133,7 +131,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
 
         $listener->handleConsoleCommandEvent(new ConsoleCommandEvent($command, $input, new NullOutput()));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame(['Full command' => $expectedFullCommand], $event->getExtra());
@@ -144,130 +142,99 @@ abstract class AbstractConsoleListenerTest extends TestCase
      */
     public function handleConsoleCommandEventFiltersSensitiveValuesDataProvider(): \Generator
     {
-        yield 'The legacy options do not filter the command' => [
-            new Options(['send_default_pii' => true]),
-            ['bin/console', 'app:import', '--password=secret'],
-            "'app:import' --password=secret",
-        ];
-
         yield 'The value of a sensitive option given after "="' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--password=secret', '--limit=10'],
             "'app:import' --password=[Filtered] --limit=10",
         ];
 
         yield 'The value of a sensitive option given as separate token' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--password', 'secret'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option given with its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-p', 'secret'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option given right after its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-psecret'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option that is escaped' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--password=my secret'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive argument' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', 'abc123', '--limit=10'],
             "'app:import' [Filtered] --limit=10",
         ];
 
         yield 'The value of a sensitive option given right after combined shortcuts' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-fpsecret'],
             "'app:import' --password=[Filtered] --force",
         ];
 
         yield 'The value of a sensitive option with special characters right after its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-pS3cret!'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option with special characters right after combined shortcuts' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-fpS3cret!'],
             "'app:import' --password=[Filtered] --force",
         ];
 
         yield 'The value of a sensitive option after a shortcut and "="' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-p=secret'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option with special characters after a shortcut and "="' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-p=S3cret!'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option containing "=" and special characters right after its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-pfoo=S3cret!'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option starting with "-" right after its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-p-S3cret!'],
             "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option containing whitespace right after its shortcut' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '-pmy secret', '--limit=10'],
             "'app:import' --password=[Filtered] --limit=10",
         ];
 
         yield 'The value of a sensitive argument starting with "-" and special characters after "--"' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--', '-S3cret!'],
             "'app:import' [Filtered]",
         ];
 
         yield 'The value of a sensitive argument starting with "-" and "=" with special characters after "--"' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--', '-foo=S3cret!'],
             "'app:import' [Filtered]",
         ];
 
         yield 'Two sensitive parameters with the same value' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', 'S3cret!', '-pS3cret!'],
             "'app:import' [Filtered] --password=[Filtered]",
         ];
 
         yield 'A sensitive value that is a prefix of another sensitive value' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', 'foo', '-pfoo bar'],
             "'app:import' [Filtered] --password=[Filtered]",
         ];
 
         yield 'The arguments and options of an invalid input are filtered' => [
-            new Options(['data_collection' => []]),
             ['bin/console', 'app:import', '--unknown', '--password=secret'],
             "'app:import' [Filtered]",
-        ];
-
-        yield 'The legacy options do not filter an invalid input' => [
-            new Options(['send_default_pii' => true]),
-            ['bin/console', 'app:import', '--unknown', '--password=secret'],
-            "'app:import' --unknown --password=secret",
         ];
     }
 
@@ -279,18 +246,11 @@ abstract class AbstractConsoleListenerTest extends TestCase
     public function testHandleConsoleCommandEventDefaultAndComplexOptions(array $argv, string $expectedFullCommand): void
     {
         $listenerClass = static::getListenerClass();
-        $scope = new Scope();
-        $listener = new $listenerClass($this->hub);
+        $scope = new IsolationScope();
+        $listener = new $listenerClass($this->sentry);
 
-        $client = $this->createMock(ClientInterface::class);
-        $client->method('getOptions')
-            ->willReturn(new Options(['data_collection' => []]));
-
-        $this->hub->method('getClient')
-            ->willReturn($client);
-
-        $this->hub->expects($this->once())
-            ->method('pushScope')
+        $this->sentry->expects($this->once())
+            ->method('pushIsolationScope')
             ->willReturn($scope);
 
         $command = new Command('app:import');
@@ -308,7 +268,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
 
         $listener->handleConsoleCommandEvent(new ConsoleCommandEvent($command, $input, new NullOutput()));
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame(['Full command' => $expectedFullCommand], $event->getExtra());
@@ -372,22 +332,19 @@ abstract class AbstractConsoleListenerTest extends TestCase
             [['bin/console', 'app:import', '--ansi'], "'app:import' --ansi"],
             [['bin/console', 'app:import', '--no-ansi'], "'app:import' --no-ansi"],
         ] as [$argv, $expectedFullCommand]) {
-            $scope = new Scope();
-            $hub = $this->createMock(HubInterface::class);
-            $client = $this->createMock(ClientInterface::class);
-            $client->method('getOptions')->willReturn(new Options(['data_collection' => []]));
-            $hub->method('getClient')->willReturn($client);
-            $hub->expects($this->once())->method('pushScope')->willReturn($scope);
+            $scope = new IsolationScope();
+            $sentry = $this->createMock(Sentry::class);
+            $sentry->expects($this->once())->method('pushIsolationScope')->willReturn($scope);
 
             $listenerClass = static::getListenerClass();
-            $listener = new $listenerClass($hub);
+            $listener = new $listenerClass($sentry);
 
             $input = new ArgvInput($argv);
             $input->bind($command->getDefinition());
 
             $listener->handleConsoleCommandEvent(new ConsoleCommandEvent($command, $input, new NullOutput()));
 
-            $event = $scope->applyToEvent(Event::createEvent());
+            $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
             $this->assertNotNull($event);
             $this->assertSame(['Full command' => $expectedFullCommand], $event->getExtra());
@@ -397,10 +354,10 @@ abstract class AbstractConsoleListenerTest extends TestCase
     public function testHandleConsoleTerminateEvent(): void
     {
         $listenerClass = static::getListenerClass();
-        $listener = new $listenerClass($this->hub);
+        $listener = new $listenerClass($this->sentry);
 
-        $this->hub->expects($this->once())
-            ->method('popScope');
+        $this->sentry->expects($this->once())
+            ->method('popIsolationScope');
 
         $listener->handleConsoleTerminateEvent(new ConsoleTerminateEvent(new Command(), new ArrayInput([]), new NullOutput(), 0));
     }
@@ -410,18 +367,18 @@ abstract class AbstractConsoleListenerTest extends TestCase
      */
     public function testHandleConsoleErrorEvent(bool $captureErrors): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $consoleEvent = new ConsoleErrorEvent(new ArrayInput([]), new NullOutput(), new \Exception());
         $listenerClass = static::getListenerClass();
-        $listener = new $listenerClass($this->hub, $captureErrors);
+        $listener = new $listenerClass($this->sentry, $captureErrors);
 
-        $this->hub->expects($this->once())
-            ->method('configureScope')
+        $this->sentry->expects($this->once())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
 
-        $this->hub->expects($captureErrors ? $this->once() : $this->never())
+        $this->sentry->expects($captureErrors ? $this->once() : $this->never())
             ->method('captureEvent')
             ->with(
                 $this->anything(),
@@ -439,7 +396,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
 
         $listener->handleConsoleErrorEvent($consoleEvent);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame(['console.command.exit_code' => '1'], $event->getTags());

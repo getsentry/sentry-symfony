@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\EventListener;
 
-use Sentry\DataCollection\DataCollectionPolicy;
 use Sentry\Event;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\SentryBundle\Sentry;
+use Sentry\State\IsolationScope;
 use Sentry\UserDataBag;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -22,9 +21,9 @@ final class LoginListener
     use KernelEventForwardCompatibilityTrait;
 
     /**
-     * @var HubInterface The current hub
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var TokenStorageInterface|null The token storage
@@ -34,12 +33,12 @@ final class LoginListener
     /**
      * Constructor.
      *
-     * @param HubInterface               $hub          The current hub
+     * @param Sentry                     $sentry
      * @param TokenStorageInterface|null $tokenStorage The token storage
      */
-    public function __construct(HubInterface $hub, ?TokenStorageInterface $tokenStorage)
+    public function __construct(Sentry $sentry, ?TokenStorageInterface $tokenStorage)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->tokenStorage = $tokenStorage;
     }
 
@@ -66,7 +65,7 @@ final class LoginListener
             // the scope belongs to the runtime context of the request, which ends with it
             $session = $request->getSession();
 
-            $this->hub->configureScope(function (Scope $scope) use ($session): void {
+            $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($session): void {
                 $scope->addEventProcessor(function (Event $event): Event {
                     try {
                         return $this->addUserToEvent($event);
@@ -150,7 +149,7 @@ final class LoginListener
 
     private function getUserFromToken(): ?UserDataBag
     {
-        if (null === $this->tokenStorage || !DataCollectionPolicy::fromHub($this->hub)->shouldCollectUserInfo()) {
+        if (null === $this->tokenStorage || !$this->sentry->getClient()->getOptions()->getDataCollection()->shouldCollectUserInfo()) {
             return null;
         }
 
@@ -178,11 +177,11 @@ final class LoginListener
             return;
         }
 
-        if (!DataCollectionPolicy::fromHub($this->hub)->shouldCollectUserInfo()) {
+        if (!$this->sentry->getClient()->getOptions()->getDataCollection()->shouldCollectUserInfo()) {
             return;
         }
 
-        $this->hub->configureScope(function (Scope $scope) use ($token): void {
+        $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($token): void {
             $user = $scope->getUser() ?? new UserDataBag();
 
             if (null === $user->getId()) {

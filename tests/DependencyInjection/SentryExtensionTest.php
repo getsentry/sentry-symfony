@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tests\DependencyInjection;
 
+use Composer\InstalledVersions;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
-use Jean85\PrettyVersions;
 use Monolog\Handler\AbstractHandler;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Sentry\ClientInterface;
 use Sentry\DataCollection\DataCollectionOptions;
 use Sentry\DataCollection\HttpMessageType;
@@ -33,13 +32,13 @@ use Sentry\SentryBundle\Integration\IntegrationConfigurator;
 use Sentry\SentryBundle\Monolog\CapturedExceptionTracker;
 use Sentry\SentryBundle\Monolog\PhpErrorHandler;
 use Sentry\SentryBundle\Monolog\UncaughtExceptionHandler;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Serializer\ConsoleInputSerializer;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
-use Sentry\State\HubInterface;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Input\InputInterface;
@@ -122,11 +121,11 @@ abstract class SentryExtensionTest extends TestCase
         $definition = $container->getDefinition(SentryExtension::MONOLOG_PHP_ERROR_HANDLER_SERVICE_ID);
         $this->assertSame(PhpErrorHandler::class, $definition->getClass());
         // Silenced errors bubble unless MonologErrorReportingPass enables the scream mode itself
-        $this->assertEquals([new Reference(HubInterface::class), $tracker, true], $definition->getArguments());
+        $this->assertEquals([new Reference(Sentry::class), $tracker, true], $definition->getArguments());
 
         $definition = $container->getDefinition(SentryExtension::MONOLOG_UNCAUGHT_EXCEPTION_HANDLER_SERVICE_ID);
         $this->assertSame(UncaughtExceptionHandler::class, $definition->getClass());
-        $this->assertEquals([new Reference(HubInterface::class), $tracker, false], $definition->getArguments());
+        $this->assertEquals([new Reference(Sentry::class), $tracker, false], $definition->getArguments());
     }
 
     public function testConsoleCommandListener(): void
@@ -202,8 +201,8 @@ abstract class SentryExtensionTest extends TestCase
         ], $definition->getTags());
 
         $this->assertFalse($definition->getArgument(1));
-        $this->assertTrue($definition->getArgument(2));
-        $this->assertTrue($definition->getArgument(3));
+        $this->assertFalse($definition->getArgument(2));
+        $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(3));
     }
 
     public function testMessengerListenerIsRemovedWhenDisabled(): void
@@ -231,7 +230,7 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertSame(SchedulerListener::class, $definition->getClass());
         $this->assertEquals([
-            new Reference(HubInterface::class),
+            new Reference(Sentry::class),
             new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
             ['app:cleanup', '/^reports-/'],
             new Reference('messenger.receiver_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
@@ -336,7 +335,7 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame(RuntimeContextListener::class, $definition->getClass());
         // Keep this dependency explicit: removing it can break runtime-context bootstrap
         // in some long-running/no-optional package environments.
-        $this->assertEquals(new Reference(HubInterface::class), $definition->getArgument(0));
+        $this->assertEquals(new Reference(Sentry::class), $definition->getArgument(0));
         $this->assertSame([
             'kernel.event_listener' => [
                 [
@@ -452,7 +451,6 @@ abstract class SentryExtensionTest extends TestCase
             'default_integrations' => false,
             'prefixes' => [$container->getParameter('kernel.project_dir')],
             'sample_rate' => 1,
-            'enable_tracing' => true,
             'traces_sample_rate' => 1,
             'traces_sampler' => new Reference('App\\Sentry\\Tracing\\TracesSampler'),
             'profiles_sample_rate' => 1,
@@ -460,17 +458,12 @@ abstract class SentryExtensionTest extends TestCase
             'profile_session_sample_rate' => 1,
             'profile_lifecycle' => 'trace',
             'profiler_factory' => new Reference('App\\Sentry\\Profiling\\ProfilerFactory'),
-            'enable_logs' => true,
             'log_flush_threshold' => 2,
             'metric_flush_threshold' => 3,
-            'enable_metrics' => true,
             'attach_stacktrace' => true,
-            'attach_metric_code_locations' => true,
-            'context_lines' => 0,
             'environment' => 'development',
             'logger' => new Reference(DebugStdOutLogger::class),
             'spotlight' => true,
-            'spotlight_url' => 'http://localhost:8969',
             'release' => '4.0.x-dev',
             'org_id' => 1,
             'server_name' => 'localhost',
@@ -482,13 +475,13 @@ abstract class SentryExtensionTest extends TestCase
             ],
             'trace_ignore_status_codes' => [
                 404,
-                403,
+                400,
             ],
             'before_send' => new Reference('App\\Sentry\\BeforeSendCallback'),
             'before_send_transaction' => new Reference('App\\Sentry\\BeforeSendTransactionCallback'),
             'before_send_check_in' => new Reference('App\\Sentry\\BeforeSendCheckInCallback'),
-            'before_send_metrics' => new Reference('App\\Sentry\\BeforeSendMetricsCallback'),
             'before_send_log' => new Reference('App\\Sentry\\BeforeSendLogsCallback'),
+            'before_send_metric' => new Reference('App\\Sentry\\BeforeSendMetricCallback'),
             'trace_propagation_targets' => ['website.invalid'],
             'strict_trace_continuation' => true,
             'tags' => [
@@ -497,11 +490,11 @@ abstract class SentryExtensionTest extends TestCase
             'error_types' => \E_ALL,
             'max_breadcrumbs' => 1,
             'max_breadth' => 500,
+            'max_value_length' => 255,
             'send_client_reports' => true,
             'before_breadcrumb' => new Reference('App\\Sentry\\BeforeBreadcrumbCallback'),
             'in_app_exclude' => [$container->getParameter('kernel.cache_dir')],
             'in_app_include' => [$container->getParameter('kernel.project_dir')],
-            'send_default_pii' => true,
             'data_collection' => [
                 'user_info' => false,
                 'cookies' => [
@@ -534,7 +527,6 @@ abstract class SentryExtensionTest extends TestCase
                 ],
                 'frame_context_lines' => 3,
             ],
-            'max_value_length' => 255,
             'transport' => new Reference('App\\Sentry\\Transport'),
             'http_client' => new Reference('App\\Sentry\\HttpClient'),
             'http_proxy' => 'proxy.example.com:8080',
@@ -546,7 +538,7 @@ abstract class SentryExtensionTest extends TestCase
             'http_compression' => true,
             'http_enable_curl_share_handle' => true,
             'capture_silenced_errors' => true,
-            'max_request_body_size' => 'none',
+            'max_request_body_size' => 'never',
             'class_serializers' => [
                 'App\\FooClass' => new Reference('App\\Sentry\\Serializer\\FooClassSerializer'),
             ],
@@ -573,10 +565,9 @@ abstract class SentryExtensionTest extends TestCase
 
         $methodCalls = $factory[0]->getMethodCalls();
 
-        $this->assertCount(4, $methodCalls);
+        $this->assertCount(3, $methodCalls);
         $this->assertDefinitionMethodCallAt($methodCalls[0], 'setSdkIdentifier', [SentryBundle::SDK_IDENTIFIER]);
         $this->assertDefinitionMethodCallAt($methodCalls[1], 'setSdkVersion', [SentryBundle::SDK_VERSION]);
-        $this->assertDefinitionMethodCallAt($methodCalls[3], 'setLogger', [new Reference('app.logger')]);
 
         $this->assertSame('setRepresentationSerializer', $methodCalls[2][0]);
         $this->assertInstanceOf(Definition::class, $methodCalls[2][1][0]);
@@ -836,17 +827,22 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame(['foo:bar', 'bar:foo'], $container->getDefinition(TracingConsoleListener::class)->getArgument(1));
     }
 
-    public function testLoggerOptionFallbackToNullLoggerIfNotSet(): void
+    public function testLoggerOptionNullPassesNullToOptions(): void
     {
         $container = $this->createContainerFromFixture('logger_service_not_set');
+        $optionsDefinition = $container->getDefinition('sentry.client.options');
+        $options = $optionsDefinition->getArgument(0);
+
+        $this->assertIsArray($options);
+        $this->assertArrayHasKey('logger', $options);
+        $this->assertNull($options['logger']);
+
         $clientDefinition = $container->findDefinition(ClientInterface::class);
         $factory = $clientDefinition->getFactory();
 
         $this->assertIsArray($factory);
-
-        $methodCalls = $factory[0]->getMethodCalls();
-
-        $this->assertDefinitionMethodCallAt($methodCalls[3], 'setLogger', [new Reference(NullLogger::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE)]);
+        $this->assertInstanceOf(Definition::class, $factory[0]);
+        $this->assertCount(3, $factory[0]->getMethodCalls());
     }
 
     public function testLoginListener(): void
@@ -886,10 +882,51 @@ abstract class SentryExtensionTest extends TestCase
             '1.0.x-dev',
         ];
 
+        $rootPackage = InstalledVersions::getRootPackage();
+
         yield 'If both the release option and the SENTRY_RELEASE environment variable are unset, then the root package version is used as fallback' => [
             'release_option_fallback_to_composer_version',
-            PrettyVersions::getRootPackageVersion()->getPrettyVersion(),
+            self::callFormatReleaseVersion($rootPackage['pretty_version'], $rootPackage['reference']),
         ];
+    }
+
+    /**
+     * @dataProvider formatReleaseVersionDataProvider
+     */
+    public function testFormatReleaseVersion(string $version, ?string $reference, string $expectedRelease): void
+    {
+        $this->assertSame($expectedRelease, self::callFormatReleaseVersion($version, $reference));
+    }
+
+    public function formatReleaseVersionDataProvider(): \Generator
+    {
+        $reference = '7cd88c8a1b2c3d4e5f60718293a4b5c6d7e8f901';
+
+        yield 'Tagged version' => ['1.2.3', $reference, '1.2.3'];
+        yield 'Tagged version with "v" prefix' => ['v1.2.3', $reference, 'v1.2.3'];
+        yield 'Tagged version with four segments' => ['1.2.3.4', $reference, '1.2.3.4'];
+        yield 'Tagged pre-release version' => ['1.2.3-beta1', $reference, '1.2.3-beta1'];
+        yield 'Tagged pre-release version with separator' => ['1.2.3-RC.2', $reference, '1.2.3-RC.2'];
+        yield 'Tagged pre-release version without number' => ['1.2.3-alpha', $reference, '1.2.3-alpha'];
+        yield 'Dev branch' => ['dev-main', $reference, 'dev-main@7cd88c8'];
+        yield 'Branch alias' => ['1.0.x-dev', $reference, '1.0.x-dev@7cd88c8'];
+        yield 'Version-like branch' => ['1.0.0-dev', $reference, '1.0.0-dev@7cd88c8'];
+        yield 'Tag-like prefix followed by other characters' => ['1.2.3-beta1-foo', $reference, '1.2.3-beta1-foo@7cd88c8'];
+        yield 'Untagged version without reference' => ['dev-main', null, 'dev-main'];
+        yield 'Untagged version with empty reference' => ['1.0.x-dev', '', '1.0.x-dev'];
+    }
+
+    private static function callFormatReleaseVersion(string $version, ?string $reference): string
+    {
+        $method = new \ReflectionMethod(SentryExtension::class, 'formatReleaseVersion');
+        if (\PHP_VERSION_ID < 80100) {
+            $method->setAccessible(true);
+        }
+
+        $release = $method->invoke(null, $version, $reference);
+        \assert(\is_string($release));
+
+        return $release;
     }
 
     public function testSampleRateEnvVarProcessor(): void

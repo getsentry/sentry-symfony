@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tests\End2End;
 
 use Doctrine\DBAL\Connection;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tests\End2End\App\CacheLoader;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithTracing;
 use Sentry\SentryBundle\Tests\End2End\App\Messenger\StaticInMemoryTransport;
 use Sentry\SentryBundle\Tracing\Cache\TraceableCacheAdapter;
-use Sentry\State\HubInterface;
 use Sentry\Tracing\TransactionContext;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Cache\Messenger\EarlyExpirationDispatcher;
@@ -92,22 +92,22 @@ class TracingCacheEnd2EndTest extends WebTestCase
         $container = self::bootKernel(['debug' => false])->getContainer();
         $cache = $container->get('test.catalog');
         $loader = $container->get(CacheLoader::class);
-        $hub = $container->get('test.hub');
+        $sentry = $container->get('test.sentry');
         $this->assertInstanceOf(TraceableCacheAdapter::class, $cache);
         $this->assertInstanceOf(CacheInterface::class, $cache);
         $this->assertInstanceOf(CacheLoader::class, $loader);
-        $this->assertInstanceOf(HubInterface::class, $hub);
+        $this->assertInstanceOf(Sentry::class, $sentry);
         $cache->get('catalog', static function (): string {
             return 'cached';
         });
 
-        $transaction = $hub->startTransaction(TransactionContext::make()->setName('catalog'));
-        $hub->setSpan($transaction);
+        $transaction = $sentry->startTransaction(TransactionContext::make()->setName('catalog'));
+        $sentry->setSpan($transaction);
         try {
             // Force early recomputation while the item is still a hit.
             $this->assertSame('cached', $cache->get('catalog', $loader, \INF));
         } finally {
-            $hub->setSpan(null);
+            $sentry->setSpan(null);
             $transaction->finish();
         }
 

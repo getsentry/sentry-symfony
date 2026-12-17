@@ -10,7 +10,7 @@ use Sentry\ClientInterface;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\Integration\RequestFetcher;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\DynamicSamplingContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanStatus;
@@ -35,9 +35,9 @@ use Symfony\Component\Routing\Route;
 final class TracingRequestListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var TracingRequestListener
@@ -46,8 +46,8 @@ final class TracingRequestListenerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
-        $this->listener = new TracingRequestListener($this->hub);
+        $this->sentry = $this->createMock(Sentry::class);
+        $this->listener = new TracingRequestListener($this->sentry);
     }
 
     /**
@@ -64,11 +64,11 @@ final class TracingRequestListenerTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('startTransaction')
             ->with($this->callback(function (TransactionContext $context) use ($expectedTransactionContext): bool {
                 if (null === $expectedTransactionContext->getTraceId() && null !== $context->getTraceId()) {
@@ -84,7 +84,7 @@ final class TracingRequestListenerTest extends TestCase
             }))
             ->willReturn($transaction);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('setSpan')
             ->with($transaction);
 
@@ -119,6 +119,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '<unknown>',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setDynamicSamplingContext($samplingContext);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
@@ -158,6 +159,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '<unknown>',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setDynamicSamplingContext($samplingContext);
         $transactionContext->getMetadata()->setParentSamplingRate(1.0);
@@ -207,6 +209,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '<unknown>',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -232,6 +235,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '<unknown>',
             'net.host.ip' => '127.0.0.1',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -265,6 +269,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => 'app_homepage',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -291,6 +296,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '/path',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -317,6 +323,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => 'App\\Controller::indexAction',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -343,6 +350,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => 'App\\Controller::indexAction',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -370,6 +378,7 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => 'class@anonymous::indexAction',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
@@ -396,38 +405,12 @@ final class TracingRequestListenerTest extends TestCase
             'http.flavor' => '1.1',
             'route' => '<unknown>',
             'net.host.name' => 'www.example.com',
+            'net.peer.ip' => '127.0.0.1',
         ]);
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
         yield 'request.attributes._controller IS ARRAY and NOT VALID CALLABLE' => [
             new Options(),
-            $request,
-            $transactionContext,
-        ];
-
-        $request = Request::create('http://www.example.com/');
-        $request->server->set('REQUEST_TIME_FLOAT', 1613493597.010275);
-        $request->attributes->set('_controller', [10]);
-
-        $transactionContext = new TransactionContext();
-        $transactionContext->setName('GET http://www.example.com/');
-        $transactionContext->setSource(TransactionSource::url());
-        $transactionContext->setOp('http.server');
-        $transactionContext->setOrigin('auto.http.server');
-        $transactionContext->setStartTimestamp(1613493597.010275);
-        $transactionContext->setData([
-            'net.host.port' => '80',
-            'http.request.method' => 'GET',
-            'http.url' => 'http://www.example.com/',
-            'http.flavor' => '1.1',
-            'route' => '<unknown>',
-            'net.host.name' => 'www.example.com',
-            'net.peer.ip' => '127.0.0.1',
-        ]);
-        $transactionContext->getMetadata()->setSampleRand(0.1337);
-
-        yield 'request.server.REMOTE_ADDR EXISTS and client.options.send_default_pii = TRUE' => [
-            new Options(['send_default_pii' => true]),
             $request,
             $transactionContext,
         ];
@@ -453,7 +436,7 @@ final class TracingRequestListenerTest extends TestCase
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
         yield 'request.server.REMOTE_ADDR EXISTS and client.options.data_collection.user_info defaults to TRUE' => [
-            new Options(['send_default_pii' => false, 'data_collection' => []]),
+            new Options(),
             $request,
             $transactionContext,
         ];
@@ -478,32 +461,7 @@ final class TracingRequestListenerTest extends TestCase
         $transactionContext->getMetadata()->setSampleRand(0.1337);
 
         yield 'request.server.REMOTE_ADDR EXISTS and client.options.data_collection.user_info = FALSE' => [
-            new Options(['send_default_pii' => true, 'data_collection' => ['user_info' => false]]),
-            $request,
-            $transactionContext,
-        ];
-
-        $request = Request::create('http://www.example.com/?token=secret&q=a%20b%26c&page=5');
-        $request->server->set('REQUEST_TIME_FLOAT', 1613493597.010275);
-
-        $transactionContext = new TransactionContext();
-        $transactionContext->setName('GET http://www.example.com/');
-        $transactionContext->setSource(TransactionSource::url());
-        $transactionContext->setOp('http.server');
-        $transactionContext->setOrigin('auto.http.server');
-        $transactionContext->setStartTimestamp(1613493597.010275);
-        $transactionContext->setData([
-            'net.host.port' => '80',
-            'http.request.method' => 'GET',
-            'http.url' => 'http://www.example.com/?page=5&q=a%20b%26c&token=secret',
-            'http.flavor' => '1.1',
-            'route' => '<unknown>',
-            'net.host.name' => 'www.example.com',
-        ]);
-        $transactionContext->getMetadata()->setSampleRand(0.1337);
-
-        yield 'request.server.QUERY_STRING EXISTS and client.options.data_collection IS NULL' => [
-            new Options(),
+            new Options(['data_collection' => ['user_info' => false]]),
             $request,
             $transactionContext,
         ];
@@ -587,7 +545,7 @@ final class TracingRequestListenerTest extends TestCase
 
     public function testHandleKernelRequestEventDoesNothingIfRequestTypeIsSubRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('startTransaction');
 
         $this->listener->handleKernelRequestEvent(new RequestEvent(
@@ -599,10 +557,10 @@ final class TracingRequestListenerTest extends TestCase
 
     public function testDoesNothingIfTracingIsDisabled(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method($this->anything());
 
-        $listener = new TracingRequestListener($this->hub, null, false);
+        $listener = new TracingRequestListener($this->sentry, null, false);
         $kernel = $this->createMock(HttpKernelInterface::class);
         $request = new Request();
         $requestType = $this->getMainRequestType();
@@ -629,10 +587,10 @@ final class TracingRequestListenerTest extends TestCase
 
         $transaction = new Transaction($transactionContext);
 
-        $this->hub->method('getClient')
+        $this->sentry->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn($transaction);
 
@@ -664,11 +622,6 @@ final class TracingRequestListenerTest extends TestCase
      */
     public function collectKernelResponseDataDataProvider(): \Generator
     {
-        yield 'The legacy options do not collect the response' => [
-            new Options(['send_default_pii' => true]),
-            [],
-        ];
-
         yield 'The data collection options collect and filter the headers, cookies and body' => [
             new Options(['data_collection' => []]),
             [
@@ -707,10 +660,10 @@ final class TracingRequestListenerTest extends TestCase
 
         $transaction = new Transaction($transactionContext);
 
-        $this->hub->method('getClient')
+        $this->sentry->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn($transaction);
 
@@ -746,12 +699,6 @@ final class TracingRequestListenerTest extends TestCase
             new StreamedResponse(static function (): void {}, 200, ['Content-Type' => 'application/json']),
             null,
         ];
-
-        yield 'The legacy options do not collect the body' => [
-            new Options(['send_default_pii' => true]),
-            new StreamedResponse(static function (): void {}, 200, ['Content-Type' => 'application/json']),
-            null,
-        ];
     }
 
     public function testCollectKernelResponseDataDoesNothingIfTransactionIsNotSampled(): void
@@ -761,10 +708,10 @@ final class TracingRequestListenerTest extends TestCase
 
         $transaction = new Transaction($transactionContext);
 
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getClient');
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn($transaction);
 
@@ -780,7 +727,7 @@ final class TracingRequestListenerTest extends TestCase
 
     public function testCollectKernelResponseDataIgnoresSubRequests(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getTransaction');
 
         $this->listener->collectKernelResponseData(new ResponseEvent(
@@ -795,7 +742,7 @@ final class TracingRequestListenerTest extends TestCase
     {
         $transaction = new Transaction(new TransactionContext());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
 
@@ -812,7 +759,7 @@ final class TracingRequestListenerTest extends TestCase
 
     public function testHandleResponseRequestEventDoesNothingForSubRequests(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
         $this->listener->handleKernelResponseEvent(new ResponseEvent(
@@ -823,9 +770,9 @@ final class TracingRequestListenerTest extends TestCase
         ));
     }
 
-    public function testHandleResponseRequestEventDoesNothingIfNoTransactionIsSetOnHub(): void
+    public function testHandleResponseRequestEventDoesNothingIfNoTransactionIsSetOnScope(): void
     {
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn(null);
 
@@ -844,7 +791,7 @@ final class TracingRequestListenerTest extends TestCase
     {
         $transaction = new Transaction(new TransactionContext());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn($transaction);
 
@@ -857,9 +804,9 @@ final class TracingRequestListenerTest extends TestCase
         $this->assertSame(microtime(true), $transaction->getEndTimestamp());
     }
 
-    public function testHandleKernelTerminateEventDoesNothingIfNoTransactionIsSetOnHub(): void
+    public function testHandleKernelTerminateEventDoesNothingIfNoTransactionIsSetOnScope(): void
     {
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn(null);
 
@@ -870,16 +817,16 @@ final class TracingRequestListenerTest extends TestCase
         ));
     }
 
-    public function testHandleKernelTerminateEventClearsRequestFetcherIfNoTransactionIsSetOnHub(): void
+    public function testHandleKernelTerminateEventClearsRequestFetcherIfNoTransactionIsSetOnScope(): void
     {
         $requestStack = $this->createMock(RequestStack::class);
         $httpMessageFactory = $this->createMock(HttpMessageFactoryInterface::class);
         $requestFetcher = new RequestFetcher($requestStack, $httpMessageFactory);
-        $listener = new TracingRequestListener($this->hub, $requestFetcher);
+        $listener = new TracingRequestListener($this->sentry, $requestFetcher);
 
         $requestFetcher->setRequest(Request::create('https://www.example.com/manual'));
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getTransaction')
             ->willReturn(null);
 
@@ -913,13 +860,13 @@ final class TracingRequestListenerTest extends TestCase
         $transactionContext->setSampled($sampled);
         $transaction = new Transaction($transactionContext);
 
-        $this->hub->method('getClient')->willReturn($client);
-        $this->hub->method('getTransaction')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn($client);
+        $this->sentry->method('getTransaction')->willReturn($transaction);
 
         $requestFetcher = new RequestFetcher($this->createMock(RequestStack::class));
         $requestFetcher->setRequest($request);
 
-        (new TracingRequestListener($this->hub, $requestFetcher))->handleKernelTerminateEvent(new TerminateEvent(
+        (new TracingRequestListener($this->sentry, $requestFetcher))->handleKernelTerminateEvent(new TerminateEvent(
             $this->createMock(HttpKernelInterface::class),
             $request,
             new Response()
@@ -985,12 +932,6 @@ final class TracingRequestListenerTest extends TestCase
                 'http_headers' => ['request' => ['mode' => 'off']],
                 'http_bodies' => ['outgoingRequest', 'incomingResponse', 'outgoingResponse'],
             ]]),
-            new Request([], [], [], ['theme' => 'dark'], [], $server, '{"username":"jane"}'),
-            [],
-        ];
-
-        yield 'The legacy options only collect the request data on the event' => [
-            new Options(['send_default_pii' => true]),
             new Request([], [], [], ['theme' => 'dark'], [], $server, '{"username":"jane"}'),
             [],
         ];

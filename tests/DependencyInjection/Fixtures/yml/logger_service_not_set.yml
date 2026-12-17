@@ -1,2 +1,3 @@
 sentry:
-    logger: ~
+    options:
+        logger: ~

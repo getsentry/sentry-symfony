@@ -8,12 +8,9 @@
 
     <sentry:config
         dsn="https://examplePublicKey@o0.ingest.sentry.io/0"
-        logger="app.logger"
     >
         <sentry:options default-integrations="false"
                         sample-rate="1"
-                        enable-tracing="true"
-                        enable-logs="true"
                         log-flush-threshold="2"
                         metric-flush-threshold="3"
                         traces-sample-rate="1"
@@ -24,27 +21,23 @@
                         profile-lifecycle="trace"
                         profiler-factory="App\Sentry\Profiling\ProfilerFactory"
                         attach-stacktrace="true"
-                        attach-metric-code-locations="true"
-                        context-lines="0"
                         environment="development"
                         logger="Sentry\Logger\DebugStdOutLogger"
                         spotlight="true"
-                        spotlight-url="http://localhost:8969"
                         release="4.0.x-dev"
                         org-id="1"
                         server-name="localhost"
                         before-send="App\Sentry\BeforeSendCallback"
                         before-send-transaction="App\Sentry\BeforeSendTransactionCallback"
                         before-send-check-in="App\Sentry\BeforeSendCheckInCallback"
-                        before-send-metrics="App\Sentry\BeforeSendMetricsCallback"
                         before-send-log="App\Sentry\BeforeSendLogsCallback"
+                        before-send-metric="App\Sentry\BeforeSendMetricCallback"
                         error-types="E_ALL"
                         max-breadcrumbs="1"
                         max-breadth="500"
+                        max-value-length="255"
                         send-client-reports="true"
                         before-breadcrumb="App\Sentry\BeforeBreadcrumbCallback"
-                        send-default-pii="true"
-                        max-value-length="255"
                         transport="App\Sentry\Transport"
                         http-client="App\Sentry\HttpClient"
                         http-proxy="proxy.example.com:8080"
@@ -56,7 +49,7 @@
                         http-compression="true"
                         http-enable-curl-share-handle="true"
                         capture-silenced-errors="true"
-                        max-request-body-size="none"
+                        max-request-body-size="never"
                         strict-trace-continuation="true"
         >
             <sentry:integration>App\Sentry\Integration\FooIntegration</sentry:integration>
@@ -70,7 +63,7 @@
             <sentry:ignore-exception>Symfony\Component\HttpKernel\Exception\BadRequestHttpException</sentry:ignore-exception>
             <sentry:ignore-transaction>GET tracing_ignored_transaction</sentry:ignore-transaction>
             <sentry:trace-ignore-status-code>404</sentry:trace-ignore-status-code>
-            <sentry:trace-ignore-status-code>403</sentry:trace-ignore-status-code>
+            <sentry:trace-ignore-status-code>400</sentry:trace-ignore-status-code>
             <sentry:data-collection user-info="false"
                                     database-query-data="false"
                                     queues="false"
@@ -96,7 +89,7 @@
                 </sentry:stack-frame-variables>
             </sentry:data-collection>
         </sentry:options>
-        <sentry:messenger enabled="true" capture-soft-fails="false" isolate-breadcrumbs-by-message="true" isolate-context-by-message="true"/>
+        <sentry:messenger enabled="true" capture-soft-fails="false" isolate-context-by-message="false"/>
         <sentry:tracing>
             <sentry:dbal enabled="false">
                 <sentry:connection>default</sentry:connection>

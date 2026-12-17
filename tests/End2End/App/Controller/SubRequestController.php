@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tests\End2End\App\Controller;
 
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\SpanContext;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,18 +14,18 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 class SubRequestController
 {
     /**
-     * @var HubInterface
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var HttpKernelInterface
      */
     private $httpKernel;
 
-    public function __construct(HubInterface $hub, HttpKernelInterface $httpKernel)
+    public function __construct(Sentry $sentry, HttpKernelInterface $httpKernel)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->httpKernel = $httpKernel;
     }
 
@@ -37,7 +37,7 @@ class SubRequestController
             // The sub-request fails in the router, before its span is started
         }
 
-        $span = $this->hub->getSpan();
+        $span = $this->sentry->getSpan();
 
         if (null !== $span) {
             $span->startChild(SpanContext::make()->setOp('after.sub_request'))->finish();

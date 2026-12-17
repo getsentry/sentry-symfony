@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tracing\Cache;
 
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\Cache\ResettableInterface;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 use Symfony\Contracts\Cache\TagAwareCacheInterface;
 
 /**
@@ -16,20 +17,29 @@ use Symfony\Contracts\Cache\TagAwareCacheInterface;
  *
  * @internal
  */
-final class TraceableTagAwareCacheAdapterForV3 implements TagAwareAdapterInterface, TagAwareCacheInterface, PruneableInterface, ResettableInterface
+class TraceableTagAwareCacheAdapterForV3 implements TagAwareAdapterInterface, TagAwareCacheInterface, PruneableInterface, ResettableInterface
 {
     /**
      * @phpstan-use TraceableCacheAdapterTrait<TagAwareAdapterInterface>
      */
     use TraceableCacheAdapterTrait;
 
+    public static function create(Sentry $sentry, TagAwareAdapterInterface $decoratedAdapter): self
+    {
+        if ($decoratedAdapter instanceof NamespacedPoolInterface) {
+            return new TraceableTagAwareCacheAdapterForV3WithNamespace($sentry, $decoratedAdapter);
+        }
+
+        return new self($sentry, $decoratedAdapter);
+    }
+
     /**
-     * @param HubInterface             $hub              The current hub
+     * @param Sentry                   $sentry
      * @param TagAwareAdapterInterface $decoratedAdapter The decorated cache adapter
      */
-    public function __construct(HubInterface $hub, TagAwareAdapterInterface $decoratedAdapter)
+    public function __construct(Sentry $sentry, TagAwareAdapterInterface $decoratedAdapter)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->decoratedAdapter = $decoratedAdapter;
     }
 

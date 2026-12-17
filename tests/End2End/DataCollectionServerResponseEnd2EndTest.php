@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tests\End2End;
 
 use Sentry\Event;
+use Sentry\EventType;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithExtraConfig;
 use Sentry\Tracing\Span;
 use Symfony\Bundle\FrameworkBundle\Client;
@@ -56,17 +57,6 @@ final class DataCollectionServerResponseEnd2EndTest extends WebTestCase
         $this->assertResponseData(self::EXPECTED_RESPONSE_DATA, $this->getTransactionData());
     }
 
-    public function testTransactionDoesNotContainResponseDataWithLegacyOptions(): void
-    {
-        $client = static::createClient();
-
-        $client->request('GET', '/response-data');
-
-        $this->assertResponseIsOk($client->getResponse());
-        $this->assertNoResponseData($this->getTransactionData());
-        $this->assertSame(200, $this->getTransactionData()['http.response.status_code'] ?? null);
-    }
-
     public function testTransactionContainsFilteredBodyOfFileResponse(): void
     {
         $client = static::createClient(['extra_config_files' => [__DIR__ . '/App/config/data_collection/defaults.yml']]);
@@ -116,16 +106,6 @@ final class DataCollectionServerResponseEnd2EndTest extends WebTestCase
     }
 
     /**
-     * The status code is not response data, as it is always collected.
-     *
-     * @param array<string, mixed> $data
-     */
-    private function assertNoResponseData(array $data): void
-    {
-        $this->assertSame([], preg_grep('/^http\.response\.(?!status_code$)/', array_keys($data)));
-    }
-
-    /**
      * @return array<string, mixed>
      */
     private function getTransactionData(): array
@@ -139,7 +119,7 @@ final class DataCollectionServerResponseEnd2EndTest extends WebTestCase
     private function getTransactionEvent(): Event
     {
         $transactionEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
-            return null !== $event->getTransaction();
+            return EventType::transaction() === $event->getType();
         }));
 
         $this->assertCount(1, $transactionEvents);

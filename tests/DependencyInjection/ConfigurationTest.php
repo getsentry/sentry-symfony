@@ -25,18 +25,16 @@ final class ConfigurationTest extends TestCase
             'register_error_listener' => true,
             'register_error_handler' => true,
             'register_monolog_handler' => false,
-            'logger' => null,
             'options' => [
                 'integrations' => [],
                 'prefixes' => [],
                 'log_flush_threshold' => null,
                 'metric_flush_threshold' => null,
-                'enable_metrics' => true,
                 'environment' => '%kernel.environment%',
                 'release' => '%env(default::SENTRY_RELEASE)%',
                 'ignore_exceptions' => [],
                 'ignore_transactions' => [],
-                'trace_ignore_status_codes' => [],
+                'trace_ignore_status_codes' => (new Options())->getTraceIgnoreStatusCodes(),
                 'tags' => [],
                 'in_app_exclude' => [
                     '%kernel.cache_dir%',
@@ -49,8 +47,7 @@ final class ConfigurationTest extends TestCase
             'messenger' => [
                 'enabled' => interface_exists(MessageBusInterface::class),
                 'capture_soft_fails' => true,
-                'isolate_breadcrumbs_by_message' => false,
-                'isolate_context_by_message' => false,
+                'isolate_context_by_message' => true,
             ],
             'scheduler' => [
                 'enabled' => false,
@@ -369,6 +366,18 @@ final class ConfigurationTest extends TestCase
         $this->assertNull($config['options']['log_flush_threshold']);
     }
 
+    public function testMaxValueLengthCanBeResetToNull(): void
+    {
+        $processor = new Processor();
+        $config = $processor->processConfiguration(new Configuration(), [
+            ['options' => ['max_value_length' => 255]],
+            ['options' => ['max_value_length' => null]],
+        ]);
+
+        $this->assertIsArray($config['options']);
+        $this->assertNull($config['options']['max_value_length']);
+    }
+
     /**
      * @param mixed   $value
      * @param mixed[] $expected
@@ -391,6 +400,7 @@ final class ConfigurationTest extends TestCase
         yield 'status codes and range' => [[404, [500, 599]], [404, [500, 599]]];
         yield 'single value is cast to a list' => [404, [404]];
         yield 'string values as passed from XML config' => [['404', '403'], [404, 403]];
+        yield 'empty list overrides the default' => [[], []];
     }
 
     /**
@@ -455,6 +465,34 @@ final class ConfigurationTest extends TestCase
     }
 
     /**
+     * @param bool|string $value
+     *
+     * @dataProvider spotlightOptionDataProvider
+     */
+    public function testSpotlightOption($value): void
+    {
+        /** @var array{options: array{spotlight: bool|string}} $config */
+        $config = $this->processConfiguration(['options' => ['spotlight' => $value]]);
+
+        $this->assertSame($value, $config['options']['spotlight']);
+    }
+
+    public function spotlightOptionDataProvider(): \Generator
+    {
+        yield [true];
+        yield [false];
+        yield ['http://localhost:8969'];
+    }
+
+    public function testSpotlightOptionWithInvalidValue(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Invalid configuration for path "sentry.options.spotlight": the value must be a boolean or the URL of the Spotlight sidecar.');
+
+        $this->processConfiguration(['options' => ['spotlight' => 1]]);
+    }
+
+    /**
      * @dataProvider ignorePrepareSpansOptionDataProvider
      */
     public function testIgnorePrepareSpansOption(bool $value): void
@@ -506,7 +544,7 @@ final class ConfigurationTest extends TestCase
     public function testDataCollectionOptionDoesNotAcceptFalse(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid configuration for path "sentry.options.data_collection": the value false is not supported, use null to keep the legacy options.');
+        $this->expectExceptionMessage('Invalid configuration for path "sentry.options.data_collection": the value false is not supported, use null to apply the defaults.');
 
         $this->processConfiguration(['options' => ['data_collection' => false]]);
     }
@@ -629,9 +667,45 @@ final class ConfigurationTest extends TestCase
     public function maxRequestBodySizeValuesDataProvider(): \Generator
     {
         yield ['never'];
-        yield ['none'];
         yield ['small'];
         yield ['medium'];
         yield ['always'];
+    }
+
+    public function testMaxRequestBodySizeOptionDoesNotAcceptNone(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('The value "none" is not allowed for path "sentry.options.max_request_body_size".');
+
+        $this->processConfiguration(['options' => ['max_request_body_size' => 'none']]);
+    }
+
+    /**
+     * @param mixed $value
+     *
+     * @dataProvider optionsRemovedFromTheSdkDataProvider
+     */
+    public function testOptionsRemovedFromTheSdkAreRejected(string $option, $value): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage(\sprintf('Unrecognized option "%s" under "sentry.options"', $option));
+
+        $this->processConfiguration(['options' => [$option => $value]]);
+    }
+
+    public function optionsRemovedFromTheSdkDataProvider(): \Generator
+    {
+        yield ['enable_tracing', true];
+        yield ['attach_metric_code_locations', true];
+        yield ['spotlight_url', 'http://localhost:8969'];
+        yield ['before_send_metrics', 'App\\Sentry\\BeforeSendMetricsCallback'];
+    }
+
+    public function testTopLevelLoggerOptionIsRejected(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Unrecognized option "logger" under "sentry"');
+
+        $this->processConfiguration(['logger' => 'app.logger']);
     }
 }

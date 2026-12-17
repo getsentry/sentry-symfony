@@ -9,12 +9,11 @@ use GuzzleHttp\Psr7\UriResolver;
 use Psr\Http\Message\UriInterface;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerInterface;
-use Sentry\DataCollection\DataCollectionPolicy;
 use Sentry\DataCollection\HttpMessageType;
 use Sentry\DataCollection\HttpSpanDataCollector;
 use Sentry\DataCollection\HttpUrlCollector;
 use Sentry\Options;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\SpanContext;
 use Symfony\Component\HttpClient\Response\ResponseStream;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -39,9 +38,9 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
     protected $client;
 
     /**
-     * @var HubInterface
+     * @var Sentry
      */
-    protected $hub;
+    protected $sentry;
 
     /**
      * @var array<string, string[]>
@@ -56,10 +55,10 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
     /**
      * @param array<array-key, mixed> $defaultHeaders
      */
-    public function __construct(HttpClientInterface $client, HubInterface $hub, array $defaultHeaders = [])
+    public function __construct(HttpClientInterface $client, Sentry $sentry, array $defaultHeaders = [])
     {
         $this->client = $client;
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->defaultHeaders = self::normalizeHeaders($defaultHeaders);
     }
 
@@ -86,9 +85,8 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         /** @var array<array-key, mixed> $headers */
         $headers = $options['headers'] ?? [];
 
-        $span = $this->hub->getSpan();
-        $client = $this->hub->getClient();
-        $sdkOptions = null !== $client ? $client->getOptions() : null;
+        $span = $this->sentry->getSpan();
+        $sdkOptions = $this->sentry->getClient()->getOptions();
 
         if (null === $span) {
             if (self::shouldAttachTracingHeaders($sdkOptions, $uri)) {
@@ -101,7 +99,6 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             return new TraceableResponse($this->client, $this->client->request($method, $url, $options), $span);
         }
 
-        $policy = DataCollectionPolicy::fromOptions($sdkOptions);
         $partialUri = Uri::fromParts([
             'scheme' => $uri->getScheme(),
             'host' => $uri->getHost(),
@@ -119,7 +116,7 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             'http.request.method' => $method,
         ];
 
-        $queryString = HttpUrlCollector::collectQueryString($policy, $uri->getQuery());
+        $queryString = HttpUrlCollector::collectQueryString($sdkOptions, $uri->getQuery());
         if (null !== $queryString) {
             $contextData['http.query'] = $queryString;
         }
@@ -128,7 +125,7 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             $contextData['http.fragment'] = $uri->getFragment();
         }
 
-        $fullUrl = HttpUrlCollector::collect($policy, HttpMessageType::outgoingRequest(), $uri);
+        $fullUrl = HttpUrlCollector::collect($sdkOptions, $uri);
         if (null !== $fullUrl) {
             $contextData['url.full'] = $fullUrl;
         }
@@ -137,25 +134,25 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
 
         $childSpan = $span->startChild($context);
 
-        // The legacy options collect nothing from outgoing requests and their responses
-        $shouldCollectData = $childSpan->getSampled() && !$policy->isLegacyMode();
         $shouldCollectJson = false;
         $type = HttpMessageType::outgoingRequest();
 
-        if ($shouldCollectData) {
+        if ($childSpan->getSampled()) {
+            $headers = self::materializeHeaderValues($headers);
+
             // Headers added by the HTTP client itself, e.g. by the `auth_bearer` or `json` options, are not collected
             $requestHeaders = self::normalizeHeaders($headers) + $this->defaultHeaders;
 
             $childSpan->setData(
-                HttpSpanDataCollector::collectHeaders($policy, $type, $requestHeaders)
-                + HttpSpanDataCollector::collectCookieHeaders($policy, $type, $requestHeaders['cookie'] ?? [])
+                HttpSpanDataCollector::collectHeaders($sdkOptions, $type, $requestHeaders)
+                + HttpSpanDataCollector::collectCookieHeaders($sdkOptions, $type, $requestHeaders['cookie'] ?? [])
             );
 
             if (!isset($options['json'])) {
                 // Bodies given as closures, resources or iterables are skipped by the collector without being read
-                $childSpan->setData(HttpSpanDataCollector::collectBody($policy, $type, $options['body'] ?? null, $requestHeaders['content-type'][0] ?? ''));
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, $type, $options['body'] ?? null, $requestHeaders['content-type'][0] ?? ''));
             } else {
-                $shouldCollectJson = null !== $policy->getHttpBodyLimit($type);
+                $shouldCollectJson = $sdkOptions->getDataCollection()->shouldCollectHttpBody($type) && 'never' !== $sdkOptions->getMaxRequestBodySize();
             }
         }
 
@@ -172,11 +169,11 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
             // Match Symfony's encoding for the size check before the SDK filters the body
             $body = json_encode($options['json'], \JSON_HEX_TAG | \JSON_HEX_APOS | \JSON_HEX_AMP | \JSON_HEX_QUOT | \JSON_PRESERVE_ZERO_FRACTION);
             if (false !== $body) {
-                $childSpan->setData(HttpSpanDataCollector::collectBody($policy, $type, $body, 'application/json'));
+                $childSpan->setData(HttpSpanDataCollector::collectBody($sdkOptions, $type, $body, 'application/json'));
             }
         }
 
-        return new TraceableResponse($this->client, $response, $childSpan, $shouldCollectData ? $policy : null);
+        return new TraceableResponse($this->client, $response, $childSpan, $childSpan->getSampled() ? $sdkOptions : null);
     }
 
     /**
@@ -208,6 +205,25 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         if ($this->client instanceof LoggerAwareInterface) {
             $this->client->setLogger($logger);
         }
+    }
+
+    /**
+     * Both the HTTP client and the span collector read these values. A generator
+     * can only be read once, and its keys are irrelevant to the order of the values.
+     *
+     * @param array<array-key, mixed> $headers
+     *
+     * @return array<array-key, mixed>
+     */
+    protected static function materializeHeaderValues(array $headers): array
+    {
+        foreach ($headers as $name => $values) {
+            if (\is_string($name) && $values instanceof \Traversable && !method_exists($values, '__toString')) {
+                $headers[$name] = iterator_to_array($values, false);
+            }
+        }
+
+        return $headers;
     }
 
     /**
@@ -271,18 +287,10 @@ abstract class AbstractTraceableHttpClient implements HttpClientInterface, Reset
         return \is_string($options['base_uri']) ? $options['base_uri'] : null;
     }
 
-    private static function shouldAttachTracingHeaders(?Options $sdkOptions, UriInterface $uri): bool
+    private static function shouldAttachTracingHeaders(Options $sdkOptions, UriInterface $uri): bool
     {
-        if (null !== $sdkOptions) {
-            // Check if the request destination is allow listed in the trace_propagation_targets option.
-            if (
-                null === $sdkOptions->getTracePropagationTargets()
-                || \in_array($uri->getHost(), $sdkOptions->getTracePropagationTargets())
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        // Check if the request destination is allow listed in the trace_propagation_targets option.
+        return null === $sdkOptions->getTracePropagationTargets()
+            || \in_array($uri->getHost(), $sdkOptions->getTracePropagationTargets());
     }
 }

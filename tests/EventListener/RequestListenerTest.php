@@ -10,8 +10,9 @@ use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\RequestListener;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\SentryBundle\Sentry;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Sentry\UserDataBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ControllerEvent;
@@ -21,9 +22,9 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 final class RequestListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var RequestListener
@@ -32,8 +33,8 @@ final class RequestListenerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
-        $this->listener = new RequestListener($this->hub);
+        $this->sentry = $this->createMock(Sentry::class);
+        $this->listener = new RequestListener($this->sentry);
     }
 
     /**
@@ -41,22 +42,22 @@ final class RequestListenerTest extends TestCase
      */
     public function testHandleKernelRequestEvent(RequestEvent $requestEvent, ClientInterface $client, UserDataBag $currentUser, UserDataBag $expectedUser): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
         $scope->setUser($currentUser);
 
-        $this->hub->expects($this->any())
+        $this->sentry->expects($this->any())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->any())
-            ->method('configureScope')
+        $this->sentry->expects($this->any())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
 
         $this->listener->handleKernelRequestEvent($requestEvent);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertEquals($expectedUser, $event->getUser());
@@ -73,18 +74,7 @@ final class RequestListenerTest extends TestCase
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
                 HttpKernelInterface::SUB_REQUEST
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true])),
-            new UserDataBag(),
-            new UserDataBag(),
-        ];
-
-        yield 'options.send_default_pii = FALSE' => [
-            new RequestEvent(
-                $this->createMock(HttpKernelInterface::class),
-                new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
-                $this->getMainRequestType()
-            ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => false])),
+            $this->getMockedClientWithOptions(new Options()),
             new UserDataBag(),
             new UserDataBag(),
         ];
@@ -95,7 +85,7 @@ final class RequestListenerTest extends TestCase
                 new Request(),
                 $this->getMainRequestType()
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true])),
+            $this->getMockedClientWithOptions(new Options()),
             new UserDataBag(),
             new UserDataBag(),
         ];
@@ -106,7 +96,7 @@ final class RequestListenerTest extends TestCase
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
                 $this->getMainRequestType()
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true])),
+            $this->getMockedClientWithOptions(new Options()),
             new UserDataBag('foo_user'),
             new UserDataBag('foo_user', null, '127.0.0.1'),
         ];
@@ -117,7 +107,7 @@ final class RequestListenerTest extends TestCase
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
                 $this->getMainRequestType()
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true])),
+            $this->getMockedClientWithOptions(new Options()),
             new UserDataBag('foo_user', null, '::1'),
             new UserDataBag('foo_user', null, '::1'),
         ];
@@ -128,29 +118,18 @@ final class RequestListenerTest extends TestCase
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '']),
                 $this->getMainRequestType()
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true])),
+            $this->getMockedClientWithOptions(new Options()),
             new UserDataBag(),
             new UserDataBag(),
         ];
 
-        yield 'data_collection.user_info defaults to TRUE && options.send_default_pii = FALSE' => [
+        yield 'data_collection.user_info = FALSE' => [
             new RequestEvent(
                 $this->createMock(HttpKernelInterface::class),
                 new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
                 $this->getMainRequestType()
             ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => false, 'data_collection' => []])),
-            new UserDataBag('foo_user'),
-            new UserDataBag('foo_user', null, '127.0.0.1'),
-        ];
-
-        yield 'data_collection.user_info = FALSE && options.send_default_pii = TRUE' => [
-            new RequestEvent(
-                $this->createMock(HttpKernelInterface::class),
-                new Request([], [], [], [], [], ['REMOTE_ADDR' => '127.0.0.1']),
-                $this->getMainRequestType()
-            ),
-            $this->getMockedClientWithOptions(new Options(['send_default_pii' => true, 'data_collection' => ['user_info' => false]])),
+            $this->getMockedClientWithOptions(new Options(['data_collection' => ['user_info' => false]])),
             new UserDataBag('foo_user'),
             new UserDataBag('foo_user'),
         ];
@@ -163,17 +142,17 @@ final class RequestListenerTest extends TestCase
      */
     public function testHandleKernelControllerEvent(ControllerEvent $controllerEvent, array $expectedTags): void
     {
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
-        $this->hub->expects($this->any())
-            ->method('configureScope')
+        $this->sentry->expects($this->any())
+            ->method('configureIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
 
         $this->listener->handleKernelControllerEvent($controllerEvent);
 
-        $event = $scope->applyToEvent(Event::createEvent());
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($event);
         $this->assertSame($expectedTags, $event->getTags());

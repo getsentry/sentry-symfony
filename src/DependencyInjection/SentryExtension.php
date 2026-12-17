@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\DependencyInjection;
 
+use Composer\InstalledVersions;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
-use Jean85\PrettyVersions;
 use Monolog\Handler\AbstractHandler;
-use Psr\Log\NullLogger;
 use Sentry\Client;
 use Sentry\ClientBuilder;
 use Sentry\Integration\IntegrationInterface;
@@ -26,12 +25,12 @@ use Sentry\SentryBundle\Integration\IntegrationConfigurator;
 use Sentry\SentryBundle\Monolog\CapturedExceptionTracker;
 use Sentry\SentryBundle\Monolog\PhpErrorHandler;
 use Sentry\SentryBundle\Monolog\UncaughtExceptionHandler;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
-use Sentry\State\HubInterface;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Cache\CacheItem;
 use Symfony\Component\Config\FileLocator;
@@ -79,7 +78,7 @@ final class SentryExtension extends ConfigurableExtension
         $loader->load('services.yaml');
 
         if (!$container->hasParameter('env(SENTRY_RELEASE)')) {
-            $container->setParameter('env(SENTRY_RELEASE)', PrettyVersions::getRootPackageVersion()->getPrettyVersion());
+            $container->setParameter('env(SENTRY_RELEASE)', self::getRootPackageVersion());
         }
 
         // Remove Twig extension service if Twig is not installed to avoid autoloading failures on Symfony 8
@@ -109,6 +108,36 @@ final class SentryExtension extends ConfigurableExtension
         if (!interface_exists(TokenStorageInterface::class)) {
             $container->removeDefinition(LoginListener::class);
         }
+    }
+
+    /**
+     * Returns the version of the root package, with the short commit hash
+     * appended if the version is not a tagged one (e.g. `dev-main@1a2b3c4`),
+     * so that releases deployed from a branch can be told apart.
+     */
+    private static function getRootPackageVersion(): string
+    {
+        $rootPackage = InstalledVersions::getRootPackage();
+
+        return self::formatReleaseVersion($rootPackage['pretty_version'], $rootPackage['reference']);
+    }
+
+    /**
+     * Appends the short commit hash to the given version unless it is a tagged
+     * one. The pattern is anchored at both ends so that branch aliases and
+     * version-like branch names (e.g. `1.0.x-dev`) are not considered tagged.
+     */
+    private static function formatReleaseVersion(string $version, ?string $reference): string
+    {
+        if (1 === preg_match('/^v?(\d+\.)+\d+(-(alpha|beta|RC)[.-]?\d*)?$/i', $version)) {
+            return $version;
+        }
+
+        if (null === $reference || '' === $reference) {
+            return $version;
+        }
+
+        return $version . '@' . substr($reference, 0, 7);
     }
 
     /**
@@ -173,10 +202,6 @@ final class SentryExtension extends ConfigurableExtension
             $options['before_send_check_in'] = new Reference($options['before_send_check_in']);
         }
 
-        if (\is_string($options['before_send_metrics'] ?? null)) {
-            $options['before_send_metrics'] = new Reference($options['before_send_metrics']);
-        }
-
         if (\is_string($options['before_send_log'] ?? null)) {
             $options['before_send_log'] = new Reference($options['before_send_log']);
         }
@@ -225,18 +250,11 @@ final class SentryExtension extends ConfigurableExtension
             ->setPublic(false)
             ->setArgument(0, new Reference('sentry.client.options'));
 
-        /** @var string|null $logger */
-        $logger = $config['logger'];
-        $loggerReference = null === $logger
-            ? new Reference(NullLogger::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE)
-            : new Reference($logger);
-
         $clientBuilderDefinition = (new Definition(ClientBuilder::class))
             ->setArgument(0, new Reference('sentry.client.options'))
             ->addMethodCall('setSdkIdentifier', [SentryBundle::SDK_IDENTIFIER])
             ->addMethodCall('setSdkVersion', [SentryBundle::SDK_VERSION])
-            ->addMethodCall('setRepresentationSerializer', [$representationSerializerDefinition])
-            ->addMethodCall('setLogger', [$loggerReference]);
+            ->addMethodCall('setRepresentationSerializer', [$representationSerializerDefinition]);
 
         $container
             ->setDefinition('sentry.client', new Definition(Client::class))
@@ -285,12 +303,12 @@ final class SentryExtension extends ConfigurableExtension
             ->register(self::MONOLOG_PHP_ERROR_HANDLER_SERVICE_ID, PhpErrorHandler::class)
             ->setPublic(false)
             // Whether silenced errors bubble is decided by MonologErrorReportingPass, depending on the scream mode
-            ->setArguments([new Reference(HubInterface::class), $tracker, true]);
+            ->setArguments([new Reference(Sentry::class), $tracker, true]);
 
         $container
             ->register(self::MONOLOG_UNCAUGHT_EXCEPTION_HANDLER_SERVICE_ID, UncaughtExceptionHandler::class)
             ->setPublic(false)
-            ->setArguments([new Reference(HubInterface::class), $tracker, $messengerConfig['capture_soft_fails']]);
+            ->setArguments([new Reference(Sentry::class), $tracker, $messengerConfig['capture_soft_fails']]);
     }
 
     /**
@@ -306,8 +324,8 @@ final class SentryExtension extends ConfigurableExtension
 
         $container->getDefinition(MessengerListener::class)
             ->setArgument(1, $config['capture_soft_fails'])
-            ->setArgument(2, $config['isolate_breadcrumbs_by_message'])
-            ->setArgument(3, $config['isolate_context_by_message']);
+            ->setArgument(2, $config['isolate_context_by_message'])
+            ->setArgument(3, new Reference(ConsoleListener::class));
     }
 
     /**

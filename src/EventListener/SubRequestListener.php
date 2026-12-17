@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\EventListener;
 
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\FinishRequestEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 
 /**
- * This listener ensures that a new {@see \Sentry\State\Scope} is created for
+ * This listener ensures that a new {@see \Sentry\State\IsolationScope} is created for
  * each subrequest.
  */
 final class SubRequestListener
@@ -18,9 +18,9 @@ final class SubRequestListener
     use KernelEventForwardCompatibilityTrait;
 
     /**
-     * @var HubInterface The current hub
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var \SplObjectStorage<Request, true> The sub-requests a scope was pushed for
@@ -30,17 +30,17 @@ final class SubRequestListener
     /**
      * Constructor.
      *
-     * @param HubInterface $hub The current hub
+     * @param Sentry $sentry
      */
-    public function __construct(HubInterface $hub)
+    public function __construct(Sentry $sentry)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->requests = new \SplObjectStorage();
     }
 
     /**
      * This method is called for each subrequest handled by the framework and
-     * pushes a new {@see \Sentry\State\Scope} onto the stack.
+     * pushes a new {@see \Sentry\State\IsolationScope} onto the stack.
      *
      * @param RequestEvent $event The event
      */
@@ -50,13 +50,13 @@ final class SubRequestListener
             return;
         }
 
-        $this->hub->pushScope();
+        $this->sentry->pushIsolationScope();
         $this->requests[$event->getRequest()] = true;
     }
 
     /**
      * This method is called for each subrequest handled by the framework and
-     * pops a {@see \Sentry\State\Scope} from the stack.
+     * pops a {@see \Sentry\State\IsolationScope} from the stack.
      *
      * @param FinishRequestEvent $event The event
      */
@@ -75,6 +75,6 @@ final class SubRequestListener
 
         unset($this->requests[$request]);
 
-        $this->hub->popScope();
+        $this->sentry->popIsolationScope();
     }
 }

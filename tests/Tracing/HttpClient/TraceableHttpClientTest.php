@@ -9,13 +9,12 @@ use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\NullLogger;
 use Sentry\ClientInterface;
+use Sentry\NoOpClient;
 use Sentry\Options;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tracing\HttpClient\AbstractTraceableResponse;
 use Sentry\SentryBundle\Tracing\HttpClient\TraceableHttpClient;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
 use Sentry\Tracing\PropagationContext;
 use Sentry\Tracing\SpanId;
 use Sentry\Tracing\SpanStatus;
@@ -32,9 +31,9 @@ use Symfony\Contracts\Service\ResetInterface;
 final class TraceableHttpClientTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var MockObject&TestableHttpClientInterface
@@ -55,9 +54,17 @@ final class TraceableHttpClientTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
+        // The spans resolve the client from the SDK state, so a client bound by another test must not be used
+        SentrySdk::init(new NoOpClient());
+
+        $this->sentry = $this->createMock(Sentry::class);
         $this->decoratedHttpClient = $this->createMock(TestableHttpClientInterface::class);
-        $this->httpClient = new TraceableHttpClient($this->decoratedHttpClient, $this->hub);
+        $this->httpClient = new TraceableHttpClient($this->decoratedHttpClient, $this->sentry);
+    }
+
+    protected function tearDown(): void
+    {
+        SentrySdk::init(new NoOpClient());
     }
 
     public function testRequest(): void
@@ -73,16 +80,16 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(new TransactionContext());
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
         $mockResponse = new MockResponse();
         $decoratedHttpClient = new MockHttpClient($mockResponse);
-        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->hub);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->sentry);
         $response = $httpClient->request('GET', 'https://username:password@www.example.com/test-page?foo=bar#baz');
 
         $this->assertNotNull($transaction->getSpanRecorder());
@@ -108,6 +115,7 @@ final class TraceableHttpClientTest extends TestCase
             'http.request.method' => 'GET',
             'http.query' => 'foo=bar',
             'http.fragment' => 'baz',
+            'url.full' => 'https://[Filtered]:[Filtered]@www.example.com/test-page?foo=bar#baz',
             'http.response.status_code' => 200,
         ];
 
@@ -143,10 +151,10 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
@@ -156,7 +164,7 @@ final class TraceableHttpClientTest extends TestCase
                 'Set-Cookie' => 'session_id=foo; Path=/',
             ],
         ]);
-        $httpClient = new TraceableHttpClient(new MockHttpClient($mockResponse), $this->hub);
+        $httpClient = new TraceableHttpClient(new MockHttpClient($mockResponse), $this->sentry);
         $response = $httpClient->request('GET', 'https://username:password@www.example.com/test-page?token=secret&page=1#baz', [
             'headers' => [
                 'Authorization' => 'Bearer foo',
@@ -180,17 +188,6 @@ final class TraceableHttpClientTest extends TestCase
      */
     public function requestCollectsDataDataProvider(): \Generator
     {
-        yield 'The legacy options only collect the query string' => [
-            new Options(['send_default_pii' => true]),
-            [
-                'http.url' => 'https://www.example.com/test-page',
-                'http.request.method' => 'GET',
-                'http.query' => 'token=secret&page=1',
-                'http.fragment' => 'baz',
-                'http.response.status_code' => 200,
-            ],
-        ];
-
         yield 'The data collection options collect and filter the URL, headers and cookies' => [
             new Options(['data_collection' => []]),
             [
@@ -239,14 +236,14 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub);
+        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry);
         $httpClient->request('GET', 'https://www.example.com/', ['headers' => $headers])->getContent();
 
         $this->assertNotNull($transaction->getSpanRecorder());
@@ -324,6 +321,30 @@ final class TraceableHttpClientTest extends TestCase
         ];
     }
 
+    public function testRequestPreservesGeneratorHeaderValues(): void
+    {
+        $context = new TransactionContext();
+        $context->setSampled(true);
+        $transaction = new Transaction($context);
+        $transaction->initSpanRecorder();
+
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn(new NoOpClient());
+
+        $response = new MockResponse();
+        $httpClient = new TraceableHttpClient(new MockHttpClient($response), $this->sentry);
+        $values = (static function (): \Generator {
+            yield 0 => 'one';
+            yield 0 => 'two';
+        })();
+
+        $httpClient->request('GET', 'https://www.example.com/', ['headers' => ['X-Review' => $values]])->getContent();
+
+        $this->assertSame(['X-Review: one', 'X-Review: two'], $response->getRequestOptions()['normalized_headers']['x-review']);
+        $this->assertNotNull($transaction->getSpanRecorder());
+        $this->assertSame('one, two', $transaction->getSpanRecorder()->getSpans()[1]->getData()['http.request.header.x-review']);
+    }
+
     /**
      * @param array<string, mixed> $requestOptions
      *
@@ -342,14 +363,14 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub);
+        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry);
         $httpClient->request('POST', 'https://www.example.com/', $requestOptions)->getContent();
 
         $this->assertNotNull($transaction->getSpanRecorder());
@@ -365,12 +386,6 @@ final class TraceableHttpClientTest extends TestCase
      */
     public function requestCollectsBodyDataProvider(): \Generator
     {
-        yield 'The legacy options do not collect the body' => [
-            new Options(['send_default_pii' => true]),
-            ['json' => ['username' => 'jane', 'password' => 'secret']],
-            null,
-        ];
-
         yield 'The body of the json option is collected and filtered' => [
             new Options(['data_collection' => []]),
             ['json' => ['username' => 'jane', 'password' => 'secret']],
@@ -463,8 +478,8 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initSpanRecorder();
 
-        $this->hub->method('getSpan')->willReturn($transaction);
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $payload = $this->createMock(\JsonSerializable::class);
         $payload->expects($this->never())->method('jsonSerialize');
@@ -486,7 +501,6 @@ final class TraceableHttpClientTest extends TestCase
     {
         yield 'max_request_body_size is never' => [new Options(['data_collection' => [], 'max_request_body_size' => 'never'])];
         yield 'outgoing request bodies disabled' => [new Options(['data_collection' => ['http_bodies' => ['incomingResponse']]])];
-        yield 'legacy mode' => [new Options(['send_default_pii' => true])];
     }
 
     public function testJsonIsNotEncodedBeforeTheHttpClientValidatesTheRequest(): void
@@ -497,13 +511,13 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initSpanRecorder();
 
-        $this->hub->method('getSpan')->willReturn($transaction);
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $payload = $this->createMock(\JsonSerializable::class);
         $payload->expects($this->never())->method('jsonSerialize');
 
-        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub);
+        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry);
 
         $this->expectException(\InvalidArgumentException::class);
 
@@ -523,11 +537,11 @@ final class TraceableHttpClientTest extends TestCase
 
         $transaction = new Transaction(TransactionContext::make()->setSampled(true));
         $transaction->initSpanRecorder();
-        $this->hub->method('getSpan')->willReturn($transaction);
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getSpan')->willReturn($transaction);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $mockResponse = new MockResponse();
-        $httpClient = new TraceableHttpClient(new MockHttpClient($mockResponse), $this->hub);
+        $httpClient = new TraceableHttpClient(new MockHttpClient($mockResponse), $this->sentry);
         $response = $httpClient->request('GET', '../receipt?token=secret', ['base_uri' => 'https://www.example.com/api/v1/']);
 
         $this->assertSame('https://www.example.com/api/receipt?token=secret', $response->getInfo('url'));
@@ -554,10 +568,10 @@ final class TraceableHttpClientTest extends TestCase
 
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $mockResponse = new MockResponse();
-        $httpClient = (new TraceableHttpClient(new MockHttpClient($mockResponse), $this->hub))
+        $httpClient = (new TraceableHttpClient(new MockHttpClient($mockResponse), $this->sentry))
             ->withOptions(['base_uri' => 'https://www.example.com/api/'])
             ->withOptions(['headers' => ['Accept' => 'application/json']]);
 
@@ -588,7 +602,7 @@ final class TraceableHttpClientTest extends TestCase
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $options = ['base_uri' => $baseUri];
         $this->decoratedHttpClient->expects($this->once())
@@ -618,7 +632,7 @@ final class TraceableHttpClientTest extends TestCase
 
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['trace_propagation_targets' => ['www.example.com']]));
-        $this->hub->method('getClient')->willReturn($client);
+        $this->sentry->method('getClient')->willReturn($client);
 
         $this->decoratedHttpClient->method('withOptions')->willReturnSelf();
         $this->decoratedHttpClient->expects($this->exactly(2))
@@ -648,16 +662,16 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(new TransactionContext());
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
         $mockResponse = new MockResponse();
         $decoratedHttpClient = new MockHttpClient($mockResponse);
-        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->hub);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->sentry);
         $response = $httpClient->request('PUT', 'https://www.example.com/test-page');
 
         $this->assertInstanceOf(AbstractTraceableResponse::class, $response);
@@ -673,6 +687,7 @@ final class TraceableHttpClientTest extends TestCase
         $expectedData = [
             'http.url' => 'https://www.example.com/test-page',
             'http.request.method' => 'PUT',
+            'url.full' => 'https://www.example.com/test-page',
         ];
 
         $this->assertCount(2, $spans);
@@ -699,15 +714,12 @@ final class TraceableHttpClientTest extends TestCase
         $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
         $propagationContext->setSpanId(new SpanId('566e3688a61d4bc8'));
 
-        $scope = new Scope($propagationContext);
-
-        $hub = new Hub($client, $scope);
-
-        SentrySdk::setCurrentHub($hub);
+        SentrySdk::init($client);
+        SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
 
         $mockResponse = new MockResponse();
         $decoratedHttpClient = new MockHttpClient($mockResponse);
-        $httpClient = new TraceableHttpClient($decoratedHttpClient, $hub);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, new Sentry());
         $response = $httpClient->request('POST', 'https://www.example.com/test-page');
 
         $this->assertInstanceOf(AbstractTraceableResponse::class, $response);
@@ -718,29 +730,47 @@ final class TraceableHttpClientTest extends TestCase
         $this->assertSame([\sprintf('baggage: %s', $propagationContext->toBaggage())], $mockResponse->getRequestOptions()['normalized_headers']['baggage']);
     }
 
+    public function testRequestContainsTracingHeadersOfTheDefaultOptionsWithoutClient(): void
+    {
+        $propagationContext = PropagationContext::fromDefaults();
+        $propagationContext->setTraceId(new TraceId('566e3688a61d4bc888951642d6f14a19'));
+        $propagationContext->setSpanId(new SpanId('566e3688a61d4bc8'));
+
+        SentrySdk::getIsolationScope()->setPropagationContext($propagationContext);
+
+        $mockResponse = new MockResponse();
+        $decoratedHttpClient = new MockHttpClient($mockResponse);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, new Sentry());
+        $httpClient->request('GET', 'https://www.example.com/test-page');
+
+        // Like the Guzzle middleware of the SDK, the default `trace_propagation_targets` option propagates the trace to every host
+        $this->assertSame([\sprintf('sentry-trace: %s', $propagationContext->toTraceparent())], $mockResponse->getRequestOptions()['normalized_headers']['sentry-trace']);
+        $this->assertSame([\sprintf('baggage: %s', $propagationContext->toBaggage())], $mockResponse->getRequestOptions()['normalized_headers']['baggage']);
+    }
+
     public function testRequestSetsUnknownErrorAsSpanStatusIfResponseStatusCodeIsUnavailable(): void
     {
         $options = new Options([
             'dsn' => 'http://public:secret@example.com/sentry/1',
         ]);
         $client = $this->createMock(ClientInterface::class);
-        $client->expects($this->exactly(2))
+        $client->expects($this->once())
             ->method('getOptions')
             ->willReturn($options);
 
-        $transaction = new Transaction(new TransactionContext(), $this->hub);
+        $transaction = new Transaction(new TransactionContext());
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
 
-        $this->hub->expects($this->exactly(2))
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
         $decoratedHttpClient = new MockHttpClient(new MockResponse());
-        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->hub);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->sentry);
 
         // Cancelling the response is the only way that does not override in any
         // way the status code and leave it set to 0. This is a required precondition
@@ -765,22 +795,22 @@ final class TraceableHttpClientTest extends TestCase
         $this->assertSame(SpanStatus::unknownError(), $spans[1]->getStatus());
     }
 
-    public function testRequestDoesNotReadResponseDataWithLegacyOptions(): void
+    public function testRequestDoesNotReadResponseDataIfSpanIsNotSampled(): void
     {
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')
-            ->willReturn(new Options(['send_default_pii' => true, 'trace_propagation_targets' => []]));
+            ->willReturn(new Options(['trace_propagation_targets' => []]));
 
         $transactionContext = new TransactionContext();
-        $transactionContext->setSampled(true);
+        $transactionContext->setSampled(false);
 
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->method('getClient')
+        $this->sentry->method('getClient')
             ->willReturn($client);
 
         $decoratedResponse = $this->createMock(ResponseInterface::class);
@@ -815,12 +845,15 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(new TransactionContext());
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
 
+        $this->sentry->method('getClient')
+            ->willReturn(new NoOpClient());
+
         $decoratedHttpClient = new MockHttpClient(new MockResponse(['foo', 'bar']));
-        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->hub);
+        $httpClient = new TraceableHttpClient($decoratedHttpClient, $this->sentry);
         $response = $httpClient->request('GET', 'https://www.example.com/test-page');
         $chunks = [];
 
@@ -836,6 +869,7 @@ final class TraceableHttpClientTest extends TestCase
         $expectedData = [
             'http.url' => 'https://www.example.com/test-page',
             'http.request.method' => 'GET',
+            'url.full' => 'https://www.example.com/test-page',
             'http.response.status_code' => 200,
         ];
 
@@ -893,9 +927,12 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction(new TransactionContext());
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->exactly(2))
+        $this->sentry->expects($this->exactly(2))
             ->method('getSpan')
             ->willReturn($transaction);
+
+        $this->sentry->method('getClient')
+            ->willReturn(new NoOpClient());
 
         $responses = [
             new MockResponse(),
@@ -903,7 +940,7 @@ final class TraceableHttpClientTest extends TestCase
         ];
 
         $decoratedHttpClient = new MockHttpClient($responses, 'https://www.example.com');
-        $httpClient1 = new TraceableHttpClient($decoratedHttpClient, $this->hub);
+        $httpClient1 = new TraceableHttpClient($decoratedHttpClient, $this->sentry);
         $httpClient2 = $httpClient1->withOptions(['base_uri' => 'https://www.example.org']);
 
         $this->assertNotSame($httpClient1, $httpClient2);
@@ -936,14 +973,14 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub, [
+        $httpClient = new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->sentry, [
             'User-Agent' => 'my-app',
             'Accept' => 'text/html',
         ]);
@@ -975,17 +1012,22 @@ final class TraceableHttpClientTest extends TestCase
         $transaction = new Transaction($transactionContext);
         $transaction->initSpanRecorder();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($transaction);
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $httpClient = (new TraceableHttpClient(new MockHttpClient(new MockResponse()), $this->hub, ['User-Agent' => 'my-app']))
-            ->withOptions(['headers' => ['User-Agent' => 'my-other-app', 'X-Api-Version' => '2']]);
+        $response = new MockResponse();
+        $versions = (static function (): \Generator {
+            yield '2';
+        })();
+        $httpClient = (new TraceableHttpClient(new MockHttpClient($response), $this->sentry, ['User-Agent' => 'my-app']))
+            ->withOptions(['headers' => ['User-Agent' => 'my-other-app', 'X-Api-Version' => $versions]]);
         $httpClient->request('GET', 'https://www.example.com/')->getContent();
 
+        $this->assertSame(['X-Api-Version: 2'], $response->getRequestOptions()['normalized_headers']['x-api-version']);
         $this->assertNotNull($transaction->getSpanRecorder());
 
         $spans = $transaction->getSpanRecorder()->getSpans();

@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\EventListener;
 
-use Sentry\DataCollection\DataCollectionPolicy;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanContext;
 use Symfony\Component\HttpFoundation\Request;
@@ -24,9 +23,9 @@ final class TracingSubRequestListener extends AbstractTracingRequestListener
      */
     private $spans;
 
-    public function __construct(HubInterface $hub, bool $enabled = true)
+    public function __construct(Sentry $sentry, bool $enabled = true)
     {
-        parent::__construct($hub, $enabled);
+        parent::__construct($sentry, $enabled);
 
         $this->spans = new \SplObjectStorage();
     }
@@ -44,7 +43,7 @@ final class TracingSubRequestListener extends AbstractTracingRequestListener
         }
 
         $request = $event->getRequest();
-        $span = $this->hub->getSpan();
+        $span = $this->sentry->getSpan();
 
         if (null === $span) {
             return;
@@ -55,7 +54,7 @@ final class TracingSubRequestListener extends AbstractTracingRequestListener
                 ->setOp('http.server')
                 ->setData([
                     'http.request.method' => $request->getMethod(),
-                    'http.url' => $this->getRequestUrl($request, DataCollectionPolicy::fromHub($this->hub)),
+                    'http.url' => $this->getRequestUrl($request, $this->sentry->getClient()->getOptions()),
                     'route' => $this->getRouteName($request),
                 ])
                 ->setOrigin('auto.http.server')
@@ -63,7 +62,7 @@ final class TracingSubRequestListener extends AbstractTracingRequestListener
         );
 
         $this->spans[$request] = $subRequestSpan;
-        $this->hub->setSpan($subRequestSpan);
+        $this->sentry->setSpan($subRequestSpan);
     }
 
     /**

@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tracing\Cache;
 
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Symfony\Component\Cache\Adapter\AdapterInterface;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\Cache\ResettableInterface;
 use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 
 /**
  * This implementation of a cache adapter supports the distributed tracing
@@ -16,20 +17,29 @@ use Symfony\Contracts\Cache\CacheInterface;
  *
  * @internal
  */
-final class TraceableCacheAdapterForV3 implements AdapterInterface, CacheInterface, PruneableInterface, ResettableInterface
+class TraceableCacheAdapterForV3 implements AdapterInterface, CacheInterface, PruneableInterface, ResettableInterface
 {
     /**
      * @phpstan-use TraceableCacheAdapterTrait<AdapterInterface>
      */
     use TraceableCacheAdapterTrait;
 
+    public static function create(Sentry $sentry, AdapterInterface $decoratedAdapter): self
+    {
+        if ($decoratedAdapter instanceof NamespacedPoolInterface) {
+            return new TraceableCacheAdapterForV3WithNamespace($sentry, $decoratedAdapter);
+        }
+
+        return new self($sentry, $decoratedAdapter);
+    }
+
     /**
-     * @param HubInterface     $hub              The current hub
+     * @param Sentry           $sentry
      * @param AdapterInterface $decoratedAdapter The decorated cache adapter
      */
-    public function __construct(HubInterface $hub, AdapterInterface $decoratedAdapter)
+    public function __construct(Sentry $sentry, AdapterInterface $decoratedAdapter)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->decoratedAdapter = $decoratedAdapter;
     }
 

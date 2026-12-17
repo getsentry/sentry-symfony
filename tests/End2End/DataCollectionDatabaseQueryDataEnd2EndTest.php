@@ -6,6 +6,7 @@ namespace Sentry\SentryBundle\Tests\End2End;
 
 use Doctrine\DBAL\Connection;
 use Sentry\Event;
+use Sentry\EventType;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithExtraConfig;
 use Sentry\Tracing\Span;
 use Symfony\Bundle\FrameworkBundle\Client;
@@ -76,11 +77,6 @@ final class DataCollectionDatabaseQueryDataEnd2EndTest extends WebTestCase
 
     public function queryDataDataProvider(): \Generator
     {
-        yield 'The legacy options do not collect query parameters' => [
-            [],
-            [],
-        ];
-
         yield 'The data collection options collect query parameters by default' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],
             ['db.query.parameter.0' => 1],
@@ -95,7 +91,7 @@ final class DataCollectionDatabaseQueryDataEnd2EndTest extends WebTestCase
     private function getTransactionEvent(): Event
     {
         $transactionEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
-            return null !== $event->getTransaction();
+            return EventType::transaction() === $event->getType();
         }));
 
         $this->assertCount(1, $transactionEvents);

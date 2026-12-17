@@ -6,13 +6,17 @@ namespace Sentry\SentryBundle\Tests\DependencyInjection\Compiler;
 
 use PHPUnit\Framework\TestCase;
 use Sentry\SentryBundle\DependencyInjection\Compiler\CacheTracingPass;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tracing\Cache\TraceableCacheAdapter;
+use Sentry\SentryBundle\Tracing\Cache\TraceableCacheAdapterForV3WithNamespace;
 use Sentry\SentryBundle\Tracing\Cache\TraceableTagAwareCacheAdapter;
-use Sentry\State\HubInterface;
 use Symfony\Component\Cache\Adapter\AdapterInterface;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\ChainAdapter;
 use Symfony\Component\Cache\Adapter\FilesystemAdapter;
+use Symfony\Component\Cache\Adapter\PhpArrayAdapter;
+use Symfony\Component\Cache\Adapter\ProxyAdapter;
+use Symfony\Component\Cache\Adapter\TagAwareAdapter;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 use Symfony\Component\Cache\Adapter\TraceableAdapter;
 use Symfony\Component\Cache\DataCollector\CacheDataCollector;
@@ -32,6 +36,7 @@ use Symfony\Component\DependencyInjection\ReverseContainer;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\Messenger\MessageBus;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 
 final class CacheTracingPassTest extends TestCase
 {
@@ -51,6 +56,129 @@ final class CacheTracingPassTest extends TestCase
         $this->assertSame($expectedDefinitionClass, $cacheTraceableDefinition->getClass());
         $this->assertInstanceOf(Definition::class, $cacheTraceableDefinition->getArgument(1));
         $this->assertSame($expectedInnerDefinitionClass, $cacheTraceableDefinition->getArgument(1)->getClass());
+
+        if (interface_exists(NamespacedPoolInterface::class)) {
+            $this->assertNotInstanceOf(NamespacedPoolInterface::class, $container->get('app.cache'));
+        }
+    }
+
+    public function testPhpArrayAdapterKeepsItsKeyPrefixFallback(): void
+    {
+        if (!interface_exists(NamespacedPoolInterface::class) || !class_exists(PhpArrayAdapter::class) || is_subclass_of(PhpArrayAdapter::class, NamespacedPoolInterface::class)) {
+            $this->markTestSkipped('This test requires a PhpArrayAdapter without namespace support.');
+        }
+
+        $container = $this->createContainerBuilder(true);
+        $container->register('app.cache', PhpArrayAdapter::class)
+            ->setArguments([__DIR__ . '/missing-cache.php', new Definition(ArrayAdapter::class)])
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->compile();
+
+        $pool = $container->get('app.cache');
+        $this->assertInstanceOf(TraceableCacheAdapter::class, $pool);
+        $this->assertNotInstanceOf(NamespacedPoolInterface::class, $pool);
+
+        $proxy = new ProxyAdapter($pool, 'blue.');
+        $proxy->save($proxy->getItem('key')->set('sample'));
+        $this->assertSame('sample', $proxy->getItem('key')->get());
+        $this->assertFalse($pool->hasItem('key'));
+        $this->assertTrue($pool->hasItem('blue.key'));
+    }
+
+    public function testNamespaceSupportFollowsThePoolReturnedByTheFactory(): void
+    {
+        if (!method_exists(ArrayAdapter::class, 'withSubNamespace') || !method_exists(TagAwareAdapter::class, 'withSubNamespace')) {
+            $this->markTestSkipped('This test requires cache adapters with namespace support.');
+        }
+
+        $plainAdapter = $this->createMock(AdapterInterface::class);
+        $plainTagAwareAdapter = $this->createMock(TagAwareAdapterInterface::class);
+
+        $container = $this->createContainerBuilder(true);
+        $container->register('app.cache', AdapterInterface::class)
+            ->setFactory([self::class, 'createArrayAdapter'])
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->register('app.tags', TagAwareAdapterInterface::class)
+            ->setFactory([self::class, 'createTagAwareAdapter'])
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->register('app.plain_cache.factory', \Closure::class)
+            ->setSynthetic(true);
+        $container->register('app.plain_tags.factory', \Closure::class)
+            ->setSynthetic(true);
+        $container->register('app.plain_cache', AdapterInterface::class)
+            ->setFactory([new Reference('app.plain_cache.factory'), '__invoke'])
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->register('app.plain_tags', TagAwareAdapterInterface::class)
+            ->setFactory([new Reference('app.plain_tags.factory'), '__invoke'])
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->compile();
+
+        $container->set('app.plain_cache.factory', static function () use ($plainAdapter): AdapterInterface {
+            return $plainAdapter;
+        });
+        $container->set('app.plain_tags.factory', static function () use ($plainTagAwareAdapter): TagAwareAdapterInterface {
+            return $plainTagAwareAdapter;
+        });
+
+        foreach (['app.cache' => TraceableCacheAdapter::class, 'app.tags' => TraceableTagAwareCacheAdapter::class] as $id => $class) {
+            $pool = $container->get($id);
+            $this->assertInstanceOf($class, $pool);
+            $this->assertInstanceOf(NamespacedPoolInterface::class, $pool);
+            $blue = $pool->withSubNamespace('blue');
+            $this->assertInstanceOf($class, $blue);
+            $blue->save($blue->getItem('key')->set('sample'));
+            $this->assertSame('sample', $blue->getItem('key')->get());
+            $this->assertFalse($pool->hasItem('key'));
+        }
+
+        foreach (['app.plain_cache' => TraceableCacheAdapter::class, 'app.plain_tags' => TraceableTagAwareCacheAdapter::class] as $id => $class) {
+            $pool = $container->get($id);
+            $this->assertInstanceOf($class, $pool);
+            $this->assertNotInstanceOf(NamespacedPoolInterface::class, $pool);
+        }
+    }
+
+    public function testLazyFactoryPoolAndNamespacedInterfaceDeclaredPool(): void
+    {
+        if (!interface_exists(NamespacedPoolInterface::class)) {
+            $this->markTestSkipped('Namespaced caches are not supported by this Symfony version.');
+        }
+
+        $container = $this->createContainerBuilder(true);
+        $container->register('app.lazy_factory', AdapterInterface::class)
+            ->setFactory([self::class, 'createArrayAdapter'])
+            ->setLazy(true)
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->register('app.lazy_namespaced', NamespacedPoolInterface::class)
+            ->setFactory([self::class, 'createArrayAdapter'])
+            ->setLazy(true)
+            ->setPublic(true)
+            ->addTag('cache.pool');
+        $container->compile();
+
+        $lazyFactory = $container->findDefinition('app.lazy_factory');
+        $this->assertSame(TraceableCacheAdapter::class, $lazyFactory->getClass());
+        $this->assertNull($lazyFactory->getFactory());
+
+        $lazyNamespaced = $container->findDefinition('app.lazy_namespaced');
+        $this->assertSame(TraceableCacheAdapterForV3WithNamespace::class, $lazyNamespaced->getClass());
+        $this->assertNull($lazyNamespaced->getFactory());
+    }
+
+    public static function createArrayAdapter(): AdapterInterface
+    {
+        return new ArrayAdapter();
+    }
+
+    public static function createTagAwareAdapter(): TagAwareAdapterInterface
+    {
+        return new TagAwareAdapter(new ArrayAdapter());
     }
 
     /**
@@ -173,7 +301,7 @@ final class CacheTracingPassTest extends TestCase
         $container->compile();
 
         $outer = $container->findDefinition('cache.catalog');
-        $this->assertSame(TraceableCacheAdapter::class, $outer->getClass());
+        $this->assertSame($this->expectedWrapperClass(FilesystemAdapter::class), $outer->getClass());
         $this->assertTrue($outer->isPublic());
         $this->assertFalse($outer->isShared());
         $this->assertTrue($outer->isLazy());
@@ -235,7 +363,7 @@ final class CacheTracingPassTest extends TestCase
 
         foreach (['cache.from_abstract', 'cache.parent', 'cache.child'] as $poolId) {
             $outer = $container->findDefinition($poolId);
-            $this->assertSame(TraceableCacheAdapter::class, $outer->getClass(), $poolId);
+            $this->assertSame($this->expectedWrapperClass(FilesystemAdapter::class), $outer->getClass(), $poolId);
             $this->assertSame([['setEarlyExpiration', [true]]], $outer->getMethodCalls(), $poolId);
             $this->assertInstanceOf(Reference::class, $outer->getArgument(1), $poolId);
             $this->assertSame($poolId . '.traceable.inner', (string) $outer->getArgument(1), $poolId);
@@ -247,7 +375,7 @@ final class CacheTracingPassTest extends TestCase
         }
 
         $chainOuter = $container->findDefinition('cache.chain');
-        $this->assertSame(TraceableCacheAdapter::class, $chainOuter->getClass());
+        $this->assertSame($this->expectedWrapperClass(ChainAdapter::class), $chainOuter->getClass());
         $this->assertSame([['setEarlyExpiration', [false]]], $chainOuter->getMethodCalls());
         $chainInner = $chainOuter->getArgument(1);
         $this->assertInstanceOf(Definition::class, $chainInner);
@@ -275,7 +403,7 @@ final class CacheTracingPassTest extends TestCase
         $container->compile();
 
         $outer = $container->findDefinition('cache.catalog');
-        $this->assertSame(TraceableCacheAdapter::class, $outer->getClass());
+        $this->assertSame($this->expectedWrapperClass(FilesystemAdapter::class), $outer->getClass());
         $this->assertInstanceOf(Reference::class, $outer->getArgument(1));
         $this->assertSame('cache.catalog.traceable.inner', (string) $outer->getArgument(1));
 
@@ -383,11 +511,18 @@ final class CacheTracingPassTest extends TestCase
         $container->compile();
 
         $outer = $container->findDefinition('cache.catalog');
-        $this->assertSame(TraceableCacheAdapter::class, $outer->getClass());
+        $this->assertSame($this->expectedWrapperClass(FilesystemAdapter::class), $outer->getClass());
         $this->assertSame([['setEarlyExpiration', [true]]], $outer->getMethodCalls());
 
         $inner = $container->findDefinition('cache.catalog.traceable.inner');
         $this->assertSame('cache.catalog.traceable.inner', $this->getEarlyExpirationFactoryTarget($inner));
+    }
+
+    private function expectedWrapperClass(string $adapterClass): string
+    {
+        return is_a($adapterClass, NamespacedPoolInterface::class, true)
+            ? TraceableCacheAdapterForV3WithNamespace::class
+            : TraceableCacheAdapter::class;
     }
 
     private function createEarlyExpirationContainerBuilder(bool $withCollector = false): ContainerBuilder
@@ -397,14 +532,14 @@ final class CacheTracingPassTest extends TestCase
         $container->setParameter('kernel.project_dir', sys_get_temp_dir());
         $container->setParameter('kernel.container_class', 'TestContainer');
 
-        $container->register(HubInterface::class, HubInterface::class);
+        $container->register(Sentry::class, Sentry::class);
         $container->register('sentry.tracing.traceable_cache_adapter', TraceableCacheAdapter::class)
             ->setAbstract(true)
-            ->setArgument(0, new Reference(HubInterface::class))
+            ->setArgument(0, new Reference(Sentry::class))
             ->setArgument(1, null);
         $container->register('sentry.tracing.traceable_tag_aware_cache_adapter', TraceableTagAwareCacheAdapter::class)
             ->setAbstract(true)
-            ->setArgument(0, new Reference(HubInterface::class))
+            ->setArgument(0, new Reference(Sentry::class))
             ->setArgument(1, null);
         $container->register('cache.adapter.filesystem', FilesystemAdapter::class)
             ->setAbstract(true)
@@ -470,15 +605,15 @@ final class CacheTracingPassTest extends TestCase
         $container->addCompilerPass(new CacheTracingPass());
         $container->setParameter('sentry.tracing.cache.enabled', $isTracingActive);
 
-        $container->register(HubInterface::class, HubInterface::class);
+        $container->register(Sentry::class, Sentry::class);
         $container->register('sentry.tracing.traceable_cache_adapter', TraceableCacheAdapter::class)
             ->setAbstract(true)
-            ->setArgument(0, new Reference(HubInterface::class))
+            ->setArgument(0, new Reference(Sentry::class))
             ->setArgument(1, null);
 
         $container->register('sentry.tracing.traceable_tag_aware_cache_adapter', TraceableTagAwareCacheAdapter::class)
             ->setAbstract(true)
-            ->setArgument(0, new Reference(HubInterface::class))
+            ->setArgument(0, new Reference(Sentry::class))
             ->setArgument(1, null);
 
         return $container;

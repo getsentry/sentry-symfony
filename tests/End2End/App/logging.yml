@@ -1,16 +1,15 @@
 sentry:
   options:
-    enable_logs: true
     before_send_log: "sentry.callback.before_send_log"
 
 monolog:
   handlers:
     sentry_logs:
       type: service
-      id: Sentry\SentryBundle\Monolog\LogsHandler
+      id: Sentry\Monolog\LogsHandler
 
 services:
-  Sentry\SentryBundle\Monolog\LogsHandler:
+  Sentry\Monolog\LogsHandler:
     arguments:
       - !php/const Monolog\Logger::WARNING
 

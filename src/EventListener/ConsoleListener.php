@@ -4,16 +4,15 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\EventListener;
 
-use Sentry\DataCollection\DataCollectionPolicy;
 use Sentry\DataCollection\KeyValueCollectionBehavior;
 use Sentry\DataCollection\KeyValueDataFilter;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\ExceptionMechanism;
 use Sentry\Logs\Logs;
-use Sentry\Metrics\TraceMetrics;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\Metrics\Metrics;
+use Sentry\SentryBundle\Sentry;
+use Sentry\State\IsolationScope;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleErrorEvent;
@@ -25,15 +24,13 @@ use Symfony\Component\Console\Input\InputOption;
 /**
  * This listener handles all errors thrown while running a console command and
  * logs them to Sentry.
- *
- * @final since version 4.1
  */
-class ConsoleListener
+final class ConsoleListener
 {
     /**
-     * @var HubInterface The current hub
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var bool Whether to capture console errors
@@ -41,48 +38,69 @@ class ConsoleListener
     private $captureErrors;
 
     /**
+     * Keep only the command name and filtered command line, including for nested commands.
+     *
+     * @var list<array{0: string|null, 1: string|null}>
+     */
+    private $commands = [];
+
+    /**
      * Constructor.
      *
-     * @param HubInterface $hub           The current hub
-     * @param bool         $captureErrors Whether to capture console errors
+     * @param Sentry $sentry
+     * @param bool   $captureErrors Whether to capture console errors
      */
-    public function __construct(HubInterface $hub, bool $captureErrors = true)
+    public function __construct(Sentry $sentry, bool $captureErrors = true)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->captureErrors = $captureErrors;
     }
 
     /**
-     * Handles the execution of a console command by pushing a new {@see Scope}.
+     * Handles the execution of a console command by pushing a new {@see IsolationScope}.
      *
      * @param ConsoleCommandEvent $event The event
      */
     public function handleConsoleCommandEvent(ConsoleCommandEvent $event): void
     {
-        $scope = $this->hub->pushScope();
+        $scope = $this->sentry->pushIsolationScope();
         $command = $event->getCommand();
         $input = $event->getInput();
 
-        if (null !== $command && null !== $command->getName()) {
-            $scope->setTag('console.command', $command->getName());
+        $this->commands[] = [
+            null !== $command ? $command->getName() : null,
+            $input instanceof ArgvInput ? $this->getFullCommand($input, $command) : null,
+        ];
+        $this->applyCommandContext($scope);
+    }
+
+    /**
+     * @internal
+     */
+    public function applyCommandContext(IsolationScope $scope): void
+    {
+        $command = end($this->commands);
+        if (false === $command) {
+            return;
         }
 
-        if ($input instanceof ArgvInput) {
-            $scope->setExtra('Full command', $this->getFullCommand($input, $command));
+        [$name, $fullCommand] = $command;
+        if (null !== $name) {
+            $scope->setTag('console.command', $name);
+        }
+
+        if (null !== $fullCommand) {
+            $scope->setExtra('Full command', $fullCommand);
         }
     }
 
     /**
-     * Gets the command as it was run. The data collection options filter the values
-     * of arguments and options with a sensitive name, e.g. "app:import --password=secret"
-     * becomes "app:import --password=[Filtered]".
+     * Gets the command as it was run. The values of arguments and options with a
+     * sensitive name are filtered, e.g. "app:import --password=secret" becomes
+     * "app:import --password=[Filtered]".
      */
     private function getFullCommand(ArgvInput $input, ?Command $command): string
     {
-        if (DataCollectionPolicy::fromHub($this->hub)->isLegacyMode()) {
-            return (string) $input;
-        }
-
         if (null === $command) {
             return KeyValueDataFilter::FILTERED_VALUE;
         }
@@ -192,15 +210,16 @@ class ConsoleListener
     }
 
     /**
-     * Handles the termination of a console command by popping the {@see Scope}.
+     * Handles the termination of a console command by popping the {@see IsolationScope}.
      *
      * @param ConsoleTerminateEvent $event The event
      */
     public function handleConsoleTerminateEvent(ConsoleTerminateEvent $event): void
     {
         Logs::getInstance()->flush();
-        TraceMetrics::getInstance()->flush();
-        $this->hub->popScope();
+        Metrics::getInstance()->flush();
+        array_pop($this->commands);
+        $this->sentry->popIsolationScope();
     }
 
     /**
@@ -210,7 +229,7 @@ class ConsoleListener
      */
     public function handleConsoleErrorEvent(ConsoleErrorEvent $event): void
     {
-        $this->hub->configureScope(function (Scope $scope) use ($event): void {
+        $this->sentry->configureIsolationScope(function (IsolationScope $scope) use ($event): void {
             $scope->setTag('console.command.exit_code', (string) $event->getExitCode());
 
             if ($this->captureErrors) {
@@ -219,7 +238,7 @@ class ConsoleListener
                     'mechanism' => new ExceptionMechanism(ExceptionMechanism::TYPE_GENERIC, false),
                 ]);
 
-                $this->hub->captureEvent(Event::createEvent(), $hint);
+                $this->sentry->captureEvent(Event::createEvent(), $hint);
             }
         });
     }

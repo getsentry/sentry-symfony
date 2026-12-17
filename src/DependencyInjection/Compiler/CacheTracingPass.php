@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\DependencyInjection\Compiler;
 
+use Sentry\SentryBundle\Tracing\Cache\TraceableCacheAdapterForV3WithNamespace;
+use Sentry\SentryBundle\Tracing\Cache\TraceableTagAwareCacheAdapterForV3WithNamespace;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
 use Symfony\Component\Cache\Messenger\EarlyExpirationDispatcher;
 use Symfony\Component\DependencyInjection\ChildDefinition;
@@ -11,6 +13,7 @@ use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Contracts\Cache\NamespacedPoolInterface;
 
 final class CacheTracingPass implements CompilerPassInterface
 {
@@ -36,7 +39,8 @@ final class CacheTracingPass implements CompilerPassInterface
                 continue;
             }
 
-            $templateId = is_subclass_of($definitionClass, TagAwareAdapterInterface::class)
+            $tagAware = is_a($definitionClass, TagAwareAdapterInterface::class, true);
+            $templateId = $tagAware
                 ? 'sentry.tracing.traceable_tag_aware_cache_adapter'
                 : 'sentry.tracing.traceable_cache_adapter';
 
@@ -58,6 +62,20 @@ final class CacheTracingPass implements CompilerPassInterface
             // DecoratorServicePass), so we instantiate a concrete definition from the template
             // and replace the service in-place instead of using ChildDefinition / setDecoratedService().
             $traceableCachePoolDefinition = clone $container->getDefinition($templateId);
+            if (interface_exists(NamespacedPoolInterface::class)) {
+                if (is_a($definitionClass, NamespacedPoolInterface::class, true)) {
+                    $traceableCachePoolDefinition->setClass($tagAware
+                        ? TraceableTagAwareCacheAdapterForV3WithNamespace::class
+                        : TraceableCacheAdapterForV3WithNamespace::class);
+                } elseif (null !== $cachePoolDefinition->getFactory() && !$cachePoolDefinition->isLazy()) {
+                    // A factory can return a more specific pool. Lazy proxies only expose the declared interfaces.
+                    $factory = [$traceableCachePoolDefinition->getClass(), 'create'];
+                    if (\is_callable($factory)) {
+                        $traceableCachePoolDefinition->setFactory($factory);
+                    }
+                }
+            }
+
             $traceableCachePoolDefinition
                 ->setAbstract(false)
                 ->replaceArgument(1, new Reference($innerId))

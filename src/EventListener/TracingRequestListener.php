@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\EventListener;
 
-use Sentry\DataCollection\DataCollectionPolicy;
 use Sentry\DataCollection\HttpSpanDataCollector;
 use Sentry\Integration\RequestFetcherInterface;
 use Sentry\SentryBundle\Integration\RequestFetcher;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\Transaction;
 use Sentry\Tracing\TransactionSource;
 use Symfony\Component\HttpFoundation\Request;
@@ -17,7 +16,6 @@ use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\Event\TerminateEvent;
 
 use function Sentry\continueTrace;
-use function Sentry\metrics;
 
 /**
  * This event listener acts on the master requests and starts a transaction
@@ -32,9 +30,9 @@ final class TracingRequestListener extends AbstractTracingRequestListener
      */
     private $requestFetcher;
 
-    public function __construct(HubInterface $hub, ?RequestFetcherInterface $requestFetcher = null, bool $enabled = true)
+    public function __construct(Sentry $sentry, ?RequestFetcherInterface $requestFetcher = null, bool $enabled = true)
     {
-        parent::__construct($hub, $enabled);
+        parent::__construct($sentry, $enabled);
 
         $this->requestFetcher = $requestFetcher;
     }
@@ -81,7 +79,7 @@ final class TracingRequestListener extends AbstractTracingRequestListener
         $context->setStartTimestamp($requestStartTime);
         $context->setData($this->getData($request));
 
-        $this->hub->setSpan($this->hub->startTransaction($context));
+        $this->sentry->setSpan($this->sentry->startTransaction($context));
     }
 
     /**
@@ -105,7 +103,7 @@ final class TracingRequestListener extends AbstractTracingRequestListener
             return;
         }
 
-        $transaction = $this->hub->getTransaction();
+        $transaction = $this->sentry->getTransaction();
 
         if (null === $transaction) {
             return;
@@ -126,13 +124,12 @@ final class TracingRequestListener extends AbstractTracingRequestListener
             return;
         }
 
-        $transaction = $this->hub->getTransaction();
+        $transaction = $this->sentry->getTransaction();
 
         try {
             if (null !== $transaction) {
                 $this->collectRequestData($transaction);
                 $transaction->finish();
-                metrics()->flush();
             }
         } finally {
             if ($this->requestFetcher instanceof RequestFetcher) {
@@ -150,19 +147,12 @@ final class TracingRequestListener extends AbstractTracingRequestListener
             return;
         }
 
-        $policy = DataCollectionPolicy::fromHub($this->hub);
-
-        // The legacy options only collected the request data on the event
-        if ($policy->isLegacyMode()) {
-            return;
-        }
-
         $request = $this->requestFetcher->fetchRequest();
         if (null === $request) {
             return;
         }
 
-        $transaction->setData(HttpSpanDataCollector::collectServerRequest($policy, $request));
+        $transaction->setData(HttpSpanDataCollector::collectServerRequest($this->sentry->getClient()->getOptions(), $request));
     }
 
     /**
@@ -174,13 +164,13 @@ final class TracingRequestListener extends AbstractTracingRequestListener
      */
     private function getData(Request $request): array
     {
-        $policy = DataCollectionPolicy::fromHub($this->hub);
+        $options = $this->sentry->getClient()->getOptions();
         $httpFlavor = $this->getHttpFlavor($request);
 
         $data = [
             'net.host.port' => (string) $request->getPort(),
             'http.request.method' => $request->getMethod(),
-            'http.url' => $this->getRequestUrl($request, $policy),
+            'http.url' => $this->getRequestUrl($request, $options),
             'route' => $this->getRouteName($request),
         ];
 
@@ -194,7 +184,7 @@ final class TracingRequestListener extends AbstractTracingRequestListener
             $data['net.host.name'] = $request->getHost();
         }
 
-        if (null !== $request->getClientIp() && $policy->shouldCollectUserInfo()) {
+        if (null !== $request->getClientIp() && $options->getDataCollection()->shouldCollectUserInfo()) {
             $data['net.peer.ip'] = $request->getClientIp();
         }
 

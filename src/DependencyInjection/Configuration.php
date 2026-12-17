@@ -54,10 +54,6 @@ final class Configuration implements ConfigurationInterface
                     ->info('EXPERIMENT: automatically push a Sentry handler onto every Monolog channel (requires MonologBundle).')
                     ->defaultFalse()
                 ->end()
-                ->scalarNode('logger')
-                    ->info('The service ID of the PSR-3 logger used to log messages coming from the SDK client. Be aware that setting the same logger of the application may create a circular loop when an event fails to be sent.')
-                    ->defaultNull()
-                ->end()
                 ->arrayNode('options')
                     ->addDefaultsIfNotSet()
                     ->fixXmlConfig('integration')
@@ -82,7 +78,6 @@ final class Configuration implements ConfigurationInterface
                             ->max(1.0)
                             ->info('The sampling factor to apply to events. A value of 0 will deny sending any event, and a value of 1 will send all events.')
                         ->end()
-                        ->booleanNode('enable_tracing')->end()
                         ->append(
                             (new NullableFloatNodeDefinition('traces_sample_rate'))
                                 ->min(0.0)
@@ -108,20 +103,25 @@ final class Configuration implements ConfigurationInterface
                             ->info('Whether the continuous profiler is started and stopped manually ("manual") or runs while a sampled transaction is active ("trace").')
                         ->end()
                         ->scalarNode('profiler_factory')->end()
-                        ->booleanNode('enable_logs')->end()
                         ->variableNode('log_flush_threshold')->defaultNull()->end()
                         ->variableNode('metric_flush_threshold')->defaultNull()->end()
-                        ->booleanNode('enable_metrics')->defaultTrue()->end()
                         ->booleanNode('attach_stacktrace')->end()
-                        ->booleanNode('attach_metric_code_locations')->end()
-                        ->integerNode('context_lines')->min(0)->end()
                         ->scalarNode('environment')
                             ->cannotBeEmpty()
                             ->defaultValue('%kernel.environment%')
                         ->end()
-                        ->scalarNode('logger')->end()
-                        ->booleanNode('spotlight')->end()
-                        ->scalarNode('spotlight_url')->end()
+                        ->scalarNode('logger')
+                            ->info('The service ID of the PSR-3 logger used to log messages coming from the SDK client. Be aware that setting the same logger of the application may create a circular loop when an event fails to be sent.')
+                        ->end()
+                        ->scalarNode('spotlight')
+                            ->info('Whether to send the events to Spotlight, or the URL of the Spotlight sidecar to send them to.')
+                            ->validate()
+                                ->ifTrue(static function ($value): bool {
+                                    return !\is_bool($value) && !\is_string($value);
+                                })
+                                ->thenInvalid('Invalid configuration for path "sentry.options.spotlight": the value must be a boolean or the URL of the Spotlight sidecar.')
+                            ->end()
+                        ->end()
                         ->scalarNode('release')
                             ->cannotBeEmpty()
                             ->defaultValue('%env(default::SENTRY_RELEASE)%')
@@ -137,8 +137,8 @@ final class Configuration implements ConfigurationInterface
                             ->beforeNormalization()->castToArray()->end()
                         ->end()
                         ->arrayNode('trace_ignore_status_codes')
-                            ->info('The HTTP status codes of incoming requests whose transactions are not sent. Each entry is either a single status code (e.g. 404) or an inclusive range (e.g. [500, 599]).')
-                            ->defaultValue([])
+                            ->info('The HTTP status codes of incoming requests whose transactions are not sent. Each entry is either a single status code (e.g. 404) or an inclusive range (e.g. [500, 599]). Set it to an empty list to send the transactions of all status codes.')
+                            ->defaultValue([301, [305, 399], [401, 404]])
                             ->beforeNormalization()
                                 ->always(static function ($value): array {
                                     if (!\is_array($value)) {
@@ -176,7 +176,6 @@ final class Configuration implements ConfigurationInterface
                         ->scalarNode('before_send')->end()
                         ->scalarNode('before_send_transaction')->end()
                         ->scalarNode('before_send_check_in')->end()
-                        ->scalarNode('before_send_metrics')->end()
                         ->scalarNode('before_send_log')->end()
                         ->scalarNode('before_send_metric')->end()
                         ->variableNode('trace_propagation_targets')->end()
@@ -193,6 +192,9 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                         ->integerNode('max_breadcrumbs')->min(0)->end()
                         ->variableNode('max_breadth')->end()
+                        ->variableNode('max_value_length')
+                            ->info('The maximum length of serialized string values in characters. Set a positive integer or null for no limit.')
+                        ->end()
                         ->booleanNode('send_client_reports')->end()
                         ->variableNode('before_breadcrumb')->end()
                         ->arrayNode('in_app_exclude')
@@ -204,9 +206,7 @@ final class Configuration implements ConfigurationInterface
                             ->scalarPrototype()->end()
                             ->beforeNormalization()->castToArray()->end()
                         ->end()
-                        ->booleanNode('send_default_pii')->end()
                         ->append($this->createDataCollectionNode())
-                        ->integerNode('max_value_length')->min(0)->end()
                         ->scalarNode('transport')->end()
                         ->scalarNode('http_client')->end()
                         ->scalarNode('http_proxy')->end()
@@ -226,7 +226,6 @@ final class Configuration implements ConfigurationInterface
                         ->booleanNode('capture_silenced_errors')->end()
                         ->enumNode('max_request_body_size')
                             ->values([
-                                'none',
                                 'never',
                                 'small',
                                 'medium',
@@ -258,16 +257,16 @@ final class Configuration implements ConfigurationInterface
 
         // @phpstan-ignore-next-line
         $node
-            ->info('Opts into the data collection options, which replace legacy options such as "send_default_pii". An empty array applies the default of every option, null keeps the legacy options even if an earlier config file opted in.')
-            // A null value is unset after merging, which keeps the legacy options such as `send_default_pii`
-            // even if an earlier config file opted in. The false value is only used internally for this.
+            ->info('Configures the data that is collected automatically. An empty array or null applies the default of every option, null does so even if an earlier config file set some of them.')
+            // A null value is unset after merging, which restores the default of every option
+            // even if an earlier config file set some of them. The false value is only used internally for this.
             ->treatNullLike(false)
             ->canBeUnset()
             ->beforeNormalization()
                 ->ifTrue(static function ($value): bool {
                     return false === $value;
                 })
-                ->thenInvalid('Invalid configuration for path "sentry.options.data_collection": the value %s is not supported, use null to keep the legacy options.')
+                ->thenInvalid('Invalid configuration for path "sentry.options.data_collection": the value %s is not supported, use null to apply the defaults.')
             ->end()
             ->fixXmlConfig('http_body', 'http_bodies')
             ->children()
@@ -364,8 +363,7 @@ final class Configuration implements ConfigurationInterface
                     ->{interface_exists(MessageBusInterface::class) ? 'canBeDisabled' : 'canBeEnabled'}()
                     ->children()
                         ->booleanNode('capture_soft_fails')->defaultTrue()->end()
-                        ->booleanNode('isolate_breadcrumbs_by_message')->defaultFalse()->end()
-                        ->booleanNode('isolate_context_by_message')->defaultFalse()->end()
+                        ->booleanNode('isolate_context_by_message')->defaultTrue()->end()
                     ->end()
                 ->end()
             ->end();

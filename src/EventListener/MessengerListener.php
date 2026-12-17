@@ -7,9 +7,9 @@ namespace Sentry\SentryBundle\EventListener;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\ExceptionMechanism;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -22,9 +22,9 @@ use Symfony\Component\Messenger\Stamp\BusNameStamp;
 final class MessengerListener
 {
     /**
-     * @var HubInterface The current hub
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var bool Whether to capture errors thrown while processing a message that
@@ -33,14 +33,14 @@ final class MessengerListener
     private $captureSoftFails;
 
     /**
-     * @var bool Whether to isolate breadcrumbs in a scope for each message
-     */
-    private $isolateBreadcrumbsByMessage;
-
-    /**
      * @var bool when this is enabled, each message is wrapped in its own runtime context
      */
     private $isolateContextByMessage;
+
+    /**
+     * @var ConsoleListener|null
+     */
+    private $consoleListener;
 
     /**
      * @var WorkerMessageReceivedEvent|null
@@ -48,9 +48,9 @@ final class MessengerListener
     private $receivedEvent;
 
     /**
-     * @var bool Whether the listener started a new context for the currently received message
+     * @var int Number of message scopes pushed while reusing an existing context
      */
-    private $startedContextForReceivedMessage = false;
+    private $pushedScopes = 0;
 
     /**
      * @var bool Whether the listener owns the currently active runtime context
@@ -58,19 +58,15 @@ final class MessengerListener
     private $ownsActiveContext = false;
 
     /**
-     * @param HubInterface $hub                         The current hub
-     * @param bool         $captureSoftFails            Whether to capture errors thrown
-     *                                                  while processing a message that
-     *                                                  will be retried
-     * @param bool         $isolateBreadcrumbsByMessage Whether messages should have isolated breadcrumbs
-     * @param bool         $isolateContextByMessage     Whether messages should have isolated runtime contexts
+     * @param bool $captureSoftFails        Whether to capture errors thrown while processing a message that will be retried
+     * @param bool $isolateContextByMessage Whether messages should have isolated runtime contexts
      */
-    public function __construct(HubInterface $hub, bool $captureSoftFails = true, bool $isolateBreadcrumbsByMessage = false, bool $isolateContextByMessage = false)
+    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null)
     {
-        $this->hub = $hub;
+        $this->sentry = $sentry;
         $this->captureSoftFails = $captureSoftFails;
-        $this->isolateBreadcrumbsByMessage = $isolateBreadcrumbsByMessage;
         $this->isolateContextByMessage = $isolateContextByMessage;
+        $this->consoleListener = $consoleListener;
     }
 
     /**
@@ -89,7 +85,7 @@ final class MessengerListener
                 return;
             }
 
-            $this->hub->withScope(function (Scope $scope) use ($event): void {
+            $this->sentry->withIsolationScope(function (IsolationScope $scope) use ($event): void {
                 $envelope = $event->getEnvelope();
                 $exception = $event->getThrowable();
 
@@ -125,26 +121,27 @@ final class MessengerListener
      */
     public function handleWorkerMessageReceivedEvent(WorkerMessageReceivedEvent $event): void
     {
-        if (!$this->isolateContextByMessage && !$this->isolateBreadcrumbsByMessage) {
+        if (!$this->isolateContextByMessage) {
             return;
         }
 
         $this->receivedEvent = $event;
 
-        if ($this->isolateContextByMessage) {
-            // startContext() is a no-op if another context is already active.
-            $previousHub = SentrySdk::getCurrentHub();
-            SentrySdk::startContext();
-            $this->startedContextForReceivedMessage = $previousHub !== SentrySdk::getCurrentHub();
+        $scope = new IsolationScope();
+        SentrySdk::startContext($scope);
+        if ($scope === SentrySdk::getIsolationScope()) {
+            $this->ownsActiveContext = true;
 
-            if ($this->startedContextForReceivedMessage) {
-                $this->ownsActiveContext = true;
+            if (null !== $this->consoleListener) {
+                $this->consoleListener->applyCommandContext($scope);
             }
+
+            return;
         }
 
-        if ($this->isolateBreadcrumbsByMessage) {
-            $this->hub->pushScope();
-        }
+        // startContext() reuses an active context. Push a copy of its isolation scope so the message data does not leak into it.
+        $this->sentry->pushIsolationScope();
+        ++$this->pushedScopes;
     }
 
     /**
@@ -160,12 +157,10 @@ final class MessengerListener
         }
 
         $receivedEvent = $this->receivedEvent;
-        $startedContext = $this->startedContextForReceivedMessage;
         $this->receivedEvent = null;
-        $this->startedContextForReceivedMessage = false;
 
         if (!$receivedEvent->shouldHandle()) {
-            $this->closeMessageScope($startedContext);
+            $this->closeMessageScope();
         }
     }
 
@@ -201,27 +196,29 @@ final class MessengerListener
             'mechanism' => new ExceptionMechanism(ExceptionMechanism::TYPE_GENERIC, $willRetry),
         ]);
 
-        $this->hub->captureEvent(Event::createEvent(), $hint);
+        $this->sentry->captureEvent(Event::createEvent(), $hint);
     }
 
     private function finishMessageHandling(bool $shouldFlushClient): void
     {
         $this->receivedEvent = null;
-        $this->startedContextForReceivedMessage = false;
-        $this->closeMessageScope($this->ownsActiveContext);
+        $this->closeMessageScope();
 
         if (!$this->isolateContextByMessage && $shouldFlushClient) {
             $this->flushClient();
         }
     }
 
-    private function closeMessageScope(bool $endContext): void
+    private function closeMessageScope(): void
     {
-        if ($this->isolateBreadcrumbsByMessage) {
-            $this->hub->popScope();
+        if ($this->pushedScopes > 0) {
+            --$this->pushedScopes;
+            $this->sentry->popIsolationScope();
+
+            return;
         }
 
-        if ($endContext) {
+        if ($this->ownsActiveContext) {
             $this->ownsActiveContext = false;
             SentrySdk::endContext();
         }
@@ -229,10 +226,6 @@ final class MessengerListener
 
     private function flushClient(): void
     {
-        $client = $this->hub->getClient();
-
-        if (null !== $client) {
-            $client->flush();
-        }
+        $this->sentry->getClient()->flush();
     }
 }

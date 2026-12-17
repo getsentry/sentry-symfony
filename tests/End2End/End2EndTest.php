@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Sentry\SentryBundle\Tests\End2End;
 
+use Sentry\Event;
+use Sentry\EventType;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tests\End2End\App\Kernel;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use Symfony\Bundle\FrameworkBundle\Client;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -202,9 +204,9 @@ class End2EndTest extends WebTestCase
     {
         $client = static::createClient();
 
-        /** @var HubInterface $hub */
-        $hub = $client->getContainer()->get('test.hub');
-        $sentryClient = $hub->getClient();
+        /** @var Sentry $sentry */
+        $sentry = $client->getContainer()->get('test.sentry');
+        $sentryClient = $sentry->getClient();
 
         $this->assertNotNull($sentryClient);
 
@@ -234,7 +236,7 @@ class End2EndTest extends WebTestCase
         $this->assertEventCount(1);
         $this->assertCount(1, StubTransport::$events);
         $this->assertSame(
-            ['Full command' => 'main-command --option1 --option2=foo bar'],
+            ['Full command' => 'main-command bar --option1 --option2=foo'],
             StubTransport::$events[0]->getExtra()
         );
     }
@@ -275,7 +277,7 @@ class End2EndTest extends WebTestCase
         $this->assertNoEventWasCaptured();
     }
 
-    public function testIsolateBreadcrumbsByMessage(): void
+    public function testMessengerIsolatesBreadcrumbsByMessageByDefault(): void
     {
         $this->skipIfMessengerIsMissing();
 
@@ -300,6 +302,53 @@ class End2EndTest extends WebTestCase
         $this->assertCount($firstEventBreadcrumbCount, $events[1]->getBreadcrumbs());
     }
 
+    public function testMessengerIsolatesMessagesAndFlushesTelemetryByDefault(): void
+    {
+        $this->skipIfMessengerIsMissing();
+
+        $client = static::createClient(['debug' => false]);
+        $client->request('GET', '/dispatch-unrecoverable-message');
+        $client->request('GET', '/dispatch-unrecoverable-message');
+
+        /** @var Sentry $sentry */
+        $sentry = $client->getContainer()->get('test.sentry');
+        /** @var EventDispatcherInterface $dispatcher */
+        $dispatcher = $client->getContainer()->get('event_dispatcher');
+        $received = 0;
+        $dispatcher->addListener(WorkerMessageReceivedEvent::class, static function () use ($sentry, &$received): void {
+            if (1 === ++$received) {
+                $sentry->getIsolationScope()->setUser(['id' => 'first']);
+                $sentry->logger()->info('First message');
+                $sentry->metrics()->count('messages', 1);
+
+                return;
+            }
+
+            $types = array_map(static function (Event $event): EventType {
+                return $event->getType();
+            }, StubTransport::$events);
+            self::assertContains(EventType::logs(), $types);
+            self::assertContains(EventType::metrics(), $types);
+        });
+
+        $application = new Application($client->getKernel());
+        $application->doRun(new ArgvInput(['bin/console', 'messenger:consume', 'async', '--limit=2', '--time-limit=5']), new NullOutput());
+
+        $this->assertSame(2, $received);
+        $events = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return [] !== $event->getExceptions();
+        }));
+        $this->assertCount(2, $events);
+        $this->assertNotNull($events[0]->getUser());
+        $this->assertNull($events[1]->getUser());
+        foreach ($events as $event) {
+            $this->assertSame('messenger:consume', $event->getTags()['console.command']);
+            $fullCommand = $event->getExtra()['Full command'];
+            $this->assertIsString($fullCommand);
+            $this->assertStringContainsString('messenger:consume', $fullCommand);
+        }
+    }
+
     public function testSkippedMessageDoesNotLeakScopeIntoNextMessage(): void
     {
         $this->skipIfMessengerIsMissing();
@@ -308,14 +357,14 @@ class End2EndTest extends WebTestCase
         $client->request('GET', '/dispatch-unrecoverable-message');
         $client->request('GET', '/dispatch-unrecoverable-message');
 
-        /** @var HubInterface $hub */
-        $hub = $client->getContainer()->get('test.hub');
+        /** @var Sentry $sentry */
+        $sentry = $client->getContainer()->get('test.sentry');
         /** @var EventDispatcherInterface $dispatcher */
         $dispatcher = $client->getContainer()->get('event_dispatcher');
         $received = 0;
-        $dispatcher->addListener(WorkerMessageReceivedEvent::class, static function (WorkerMessageReceivedEvent $event) use ($hub, &$received): void {
+        $dispatcher->addListener(WorkerMessageReceivedEvent::class, static function (WorkerMessageReceivedEvent $event) use ($sentry, &$received): void {
             if (1 === ++$received) {
-                $hub->configureScope(static function (Scope $scope): void {
+                $sentry->configureIsolationScope(static function (IsolationScope $scope): void {
                     $scope->setTag('skipped_message', 'yes');
                 });
                 $event->shouldHandle(false);

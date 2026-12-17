@@ -7,9 +7,10 @@ namespace Sentry\SentryBundle\Tests\EventListener;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Sentry\ClientInterface;
+use Sentry\NoOpClient;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\Span;
 use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\Transaction;
@@ -25,9 +26,9 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 final class TracingSubRequestListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var TracingSubRequestListener
@@ -36,8 +37,8 @@ final class TracingSubRequestListenerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->hub = $this->createMock(HubInterface::class);
-        $this->listener = new TracingSubRequestListener($this->hub);
+        $this->sentry = $this->createMock(Sentry::class);
+        $this->listener = new TracingSubRequestListener($this->sentry);
     }
 
     /**
@@ -47,11 +48,14 @@ final class TracingSubRequestListenerTest extends TestCase
     {
         $span = new Span();
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn($span);
 
-        $this->hub->expects($this->once())
+        $this->sentry->method('getClient')
+            ->willReturn(new NoOpClient());
+
+        $this->sentry->expects($this->once())
             ->method('setSpan')
             ->with($this->callback(function (Span $span) use ($expectedSpan): bool {
                 $this->assertSame($expectedSpan->getOp(), $span->getOp());
@@ -153,15 +157,15 @@ final class TracingSubRequestListenerTest extends TestCase
             ->method('getOptions')
             ->willReturn($options);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($client);
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn(new Span());
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('setSpan')
             ->with($this->callback(function (Span $span) use ($expectedUrl): bool {
                 $this->assertSame($expectedUrl, $span->getData()['http.url'] ?? null);
@@ -182,11 +186,6 @@ final class TracingSubRequestListenerTest extends TestCase
      */
     public function handleKernelRequestEventCollectsRequestUrlDataProvider(): \Generator
     {
-        yield 'client.options.data_collection IS NULL' => [
-            new Options(),
-            'http://www.example.com/path?page=5&q=a%20b%26c&token=secret',
-        ];
-
         yield 'client.options.data_collection.url_query_params defaults to denyList' => [
             new Options(['data_collection' => []]),
             'http://www.example.com/path?token=[Filtered]&q=a%20b%26c&page=5',
@@ -200,7 +199,7 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testHandleKernelRequestEventDoesNothingIfRequestTypeIsMasterRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
         $this->listener->handleKernelRequestEvent(new RequestEvent(
@@ -212,10 +211,10 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testDoesNothingIfTracingIsDisabled(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method($this->anything());
 
-        $listener = new TracingSubRequestListener($this->hub, false);
+        $listener = new TracingSubRequestListener($this->sentry, false);
         $kernel = $this->createMock(HttpKernelInterface::class);
         $request = new Request();
 
@@ -225,9 +224,9 @@ final class TracingSubRequestListenerTest extends TestCase
         $listener->handleKernelFinishRequestEvent(new FinishRequestEvent($kernel, $request, HttpKernelInterface::SUB_REQUEST));
     }
 
-    public function testHandleKernelRequestEventDoesNothingIfNoSpanIsSetOnHub(): void
+    public function testHandleKernelRequestEventDoesNothingIfNoSpanIsSetOnScope(): void
     {
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getSpan')
             ->willReturn(null);
 
@@ -265,7 +264,7 @@ final class TracingSubRequestListenerTest extends TestCase
     {
         $transaction = new Transaction(new TransactionContext());
 
-        $this->hub->method('getSpan')
+        $this->sentry->method('getSpan')
             ->willReturn($transaction);
 
         $kernel = $this->createMock(HttpKernelInterface::class);
@@ -289,15 +288,17 @@ final class TracingSubRequestListenerTest extends TestCase
 
         $currentSpan = $transaction;
 
-        $this->hub->method('getSpan')
+        $this->sentry->method('getClient')
+            ->willReturn(new NoOpClient());
+        $this->sentry->method('getSpan')
             ->willReturnCallback(static function () use (&$currentSpan): Span {
                 return $currentSpan;
             });
-        $this->hub->method('setSpan')
-            ->willReturnCallback(function (Span $span) use (&$currentSpan): HubInterface {
+        $this->sentry->method('setSpan')
+            ->willReturnCallback(function (Span $span) use (&$currentSpan): Sentry {
                 $currentSpan = $span;
 
-                return $this->hub;
+                return $this->sentry;
             });
         $this->listener->handleKernelRequestEvent(new RequestEvent($kernel, $outerRequest, HttpKernelInterface::SUB_REQUEST));
         $outerSpan = $currentSpan;
@@ -320,7 +321,7 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testHandleKernelFinishRequestEventDoesNothingIfRequestTypeIsMasterRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
         $this->listener->handleKernelFinishRequestEvent(new FinishRequestEvent(
@@ -339,7 +340,7 @@ final class TracingSubRequestListenerTest extends TestCase
         $parentSpan = new Span();
         $parentSpan->setSampled(true);
 
-        $this->hub->method('getClient')
+        $this->sentry->method('getClient')
             ->willReturn($client);
 
         $request = new Request();
@@ -365,7 +366,7 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testCollectKernelResponseDataDoesNothingIfRequestTypeIsMasterRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
         $this->listener->collectKernelResponseData(new ResponseEvent(
@@ -378,10 +379,10 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testCollectKernelResponseDataDoesNothingIfNoSpanWasStartedForTheSubRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getClient');
 
         $this->listener->collectKernelResponseData(new ResponseEvent(
@@ -412,7 +413,7 @@ final class TracingSubRequestListenerTest extends TestCase
 
     public function testHandleResponseRequestEventDoesNothingIfNoSpanWasStartedForTheSubRequest(): void
     {
-        $this->hub->expects($this->never())
+        $this->sentry->expects($this->never())
             ->method('getSpan');
 
         $this->listener->handleKernelResponseEvent(new ResponseEvent(
@@ -430,13 +431,15 @@ final class TracingSubRequestListenerTest extends TestCase
     {
         $subRequestSpan = null;
 
-        $this->hub->method('getSpan')
+        $this->sentry->method('getClient')
+            ->willReturn(new NoOpClient());
+        $this->sentry->method('getSpan')
             ->willReturn($parentSpan);
-        $this->hub->method('setSpan')
-            ->willReturnCallback(function (Span $span) use (&$subRequestSpan): HubInterface {
+        $this->sentry->method('setSpan')
+            ->willReturnCallback(function (Span $span) use (&$subRequestSpan): Sentry {
                 $subRequestSpan = $span;
 
-                return $this->hub;
+                return $this->sentry;
             });
 
         $this->listener->handleKernelRequestEvent(new RequestEvent(

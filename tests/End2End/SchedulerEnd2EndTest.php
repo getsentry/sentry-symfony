@@ -60,9 +60,9 @@ final class SchedulerEnd2EndTest extends KernelTestCase
         $this->assertSame($checkIns[2]['slug'], $checkIns[3]['slug']);
         $this->assertSame($checkIns[0]['id'], $checkIns[1]['id']);
         $this->assertSame($checkIns[2]['id'], $checkIns[3]['id']);
-        $this->assertSame(['type' => 'crontab', 'value' => '* * * * *', 'unit' => ''], $checkIns[0]['schedule']);
+        $this->assertSame(['type' => 'crontab', 'value' => '* * * * *'], $checkIns[0]['schedule']);
         $this->assertNull($checkIns[1]['schedule']);
-        $this->assertSame(['type' => 'crontab', 'value' => '* * * * *', 'unit' => ''], $checkIns[2]['schedule']);
+        $this->assertSame(['type' => 'crontab', 'value' => '* * * * *'], $checkIns[2]['schedule']);
         $this->assertNull($checkIns[3]['schedule']);
     }
 

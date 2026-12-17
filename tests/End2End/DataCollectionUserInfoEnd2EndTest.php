@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentry\SentryBundle\Tests\End2End;
 
 use Sentry\Event;
+use Sentry\EventType;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithExtraConfig;
 use Symfony\Bundle\FrameworkBundle\Client;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -66,22 +67,12 @@ final class DataCollectionUserInfoEnd2EndTest extends WebTestCase
 
     public function userInfoDataProvider(): \Generator
     {
-        yield 'send_default_pii is disabled' => [
-            [],
-            null,
-        ];
-
-        yield 'send_default_pii is enabled' => [
-            [__DIR__ . '/App/send_default_pii.yml'],
-            self::CLIENT_IP,
-        ];
-
         yield 'data_collection.user_info is enabled by default' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],
             self::CLIENT_IP,
         ];
 
-        yield 'data_collection.user_info is disabled while send_default_pii is enabled' => [
+        yield 'data_collection.user_info is disabled' => [
             [__DIR__ . '/App/config/data_collection/user_info_disabled.yml'],
             null,
         ];
@@ -90,7 +81,8 @@ final class DataCollectionUserInfoEnd2EndTest extends WebTestCase
     private function getEvent(bool $isTransaction): Event
     {
         $events = array_values(array_filter(StubTransport::$events, static function (Event $event) use ($isTransaction): bool {
-            return $isTransaction === (null !== $event->getTransaction());
+            // Error events have the name of the active transaction too, so only the type tells them apart
+            return $isTransaction === (EventType::transaction() === $event->getType());
         }));
 
         $this->assertCount(1, $events);

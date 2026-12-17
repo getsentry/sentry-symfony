@@ -18,11 +18,9 @@ use Sentry\SentryBundle\EventListener\MessengerListener;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\Scheduler\MonitorConfigStamp;
 use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\SendDailyReportMessage;
 use Sentry\SentrySdk;
-use Sentry\State\HubAdapter;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
 use Sentry\Transport\Result;
 use Sentry\Transport\ResultStatus;
 use Sentry\Transport\TransportInterface;
@@ -73,9 +71,9 @@ use Symfony\Component\Scheduler\Trigger\TriggerInterface;
 final class SchedulerListenerTest extends TestCase
 {
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var MockObject&LoggerInterface
@@ -119,9 +117,9 @@ final class SchedulerListenerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['logger' => $this->logger]));
 
-        $this->hub = $this->createMock(HubInterface::class);
-        $this->hub->method('getClient')->willReturn($client);
-        $this->hub->method('captureCheckIn')
+        $this->sentry = $this->createMock(Sentry::class);
+        $this->sentry->method('getClient')->willReturn($client);
+        $this->sentry->method('captureCheckIn')
             ->willReturnCallback(function (string $slug, CheckInStatus $status, $duration = null, ?MonitorConfig $monitorConfig = null, ?string $checkInId = null): string {
                 $this->checkIns[] = [
                     'slug' => $slug,
@@ -141,7 +139,7 @@ final class SchedulerListenerTest extends TestCase
             'default' => function (): ScheduleProviderInterface { return $this->scheduleProvider ?? $this->schedule; },
             'reports' => function (): ScheduleProviderInterface { return $this->scheduleProvider ?? $this->schedule; },
         ]), $this->dispatcher));
-        $this->setListener(new SchedulerListener($this->hub, null, ['app:excluded', '/^default-cleanup/']));
+        $this->setListener(new SchedulerListener($this->sentry, null, ['app:excluded', '/^default-cleanup/']));
     }
 
     public function testSuccessfulRun(): void
@@ -159,7 +157,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertNull($start['check_in_id']);
         $this->assertNotNull($start['monitor_config']);
         $this->assertSame([
-            'schedule' => ['type' => 'crontab', 'value' => '0 * * * *', 'unit' => ''],
+            'schedule' => ['type' => 'crontab', 'value' => '0 * * * *'],
             'checkin_margin' => null,
             'max_runtime' => null,
             'timezone' => 'Europe/Vienna',
@@ -223,7 +221,7 @@ final class SchedulerListenerTest extends TestCase
     {
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
         $envelope = $this->getScheduledEnvelope();
-        $listener = new SchedulerListener($this->hub);
+        $listener = new SchedulerListener($this->sentry);
         $this->setListener($listener);
 
         $this->dispatcher->dispatch(new WorkerMessageReceivedEvent($envelope, 'scheduler_default'));
@@ -255,7 +253,7 @@ final class SchedulerListenerTest extends TestCase
 
     public function testMessageSentToAnotherTransportIsNotReported(): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new RedispatchMessage(new SendDailyReportMessage(), 'async')));
 
         $this->consume($this->getScheduledEnvelope());
@@ -283,7 +281,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testRedispatchMessageHandledByTheSchedulerWorkerIsReported($transportNames): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new RedispatchMessage(new SendDailyReportMessage(), $transportNames)));
 
         $this->consume($this->getScheduledEnvelope());
@@ -303,7 +301,7 @@ final class SchedulerListenerTest extends TestCase
 
     public function testRedispatchMessageToAnUnknownTransportIsNotReported(): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new RedispatchMessage(new SendDailyReportMessage(), 'typo')));
         $this->logger->expects($this->once())->method('warning')->with('Failed to send a cron check-in for a scheduled message.');
 
@@ -320,7 +318,7 @@ final class SchedulerListenerTest extends TestCase
             $this->markTestSkipped('This test requires the "symfony/messenger" Composer package (8.2 or newer) to be installed.');
         }
 
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator([SendDailyReportMessage::class => ['async']])));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator([SendDailyReportMessage::class => ['async']])));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
 
         $this->consume($this->getScheduledEnvelope(true));
@@ -335,7 +333,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testMessageRoutedToTheSchedulerWorkerIsReported(array $routes): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator($routes)));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator($routes)));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
 
         $this->consume($this->getScheduledEnvelope(true));
@@ -389,7 +387,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testRetryOfARedispatchedMessageIsReportedWhenConsumed(string $receiverName): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $message = new SendDailyReportMessage();
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new RedispatchMessage($message, 'async')));
         $stamp = $this->getScheduledEnvelope()->last(ScheduledStamp::class);
@@ -420,7 +418,7 @@ final class SchedulerListenerTest extends TestCase
 
     public function testRetryOfAMessageSentToAnotherTransportIsNotReported(): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new RedispatchMessage(new SendDailyReportMessage(), 'async')));
 
         $this->consume($this->getScheduledEnvelope()->with(new RedeliveryStamp(1)));
@@ -435,11 +433,11 @@ final class SchedulerListenerTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->method('getOptions')->willReturn(new Options(['logger' => $this->logger]));
 
-        $hub = $this->createMock(HubInterface::class);
-        $hub->method('getClient')->willReturn($client);
-        $hub->method('captureCheckIn')->willThrowException(new \RuntimeException());
+        $sentry = $this->createMock(Sentry::class);
+        $sentry->method('getClient')->willReturn($client);
+        $sentry->method('captureCheckIn')->willThrowException(new \RuntimeException());
 
-        $this->setListener(new SchedulerListener($hub));
+        $this->setListener(new SchedulerListener($sentry));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage()));
 
         $this->assertTrue($this->consume($this->getScheduledEnvelope()));
@@ -570,7 +568,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testMessagesThatShareASlugAreNotReported(callable $createFirst, callable $createSecond, string $sharedSlug): void
     {
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->logger->expects($this->once())
             ->method('warning')
             ->with(\sprintf('Not monitoring the scheduled messages with the slug "%s" because more than one recurring message uses it. Use SentryMonitorStamp to give each message a distinct slug.', $sharedSlug));
@@ -658,7 +656,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testExcludedMessageClassIsNotReported(string $excluded): void
     {
-        $this->setListener(new SchedulerListener($this->hub, null, [$excluded]));
+        $this->setListener(new SchedulerListener($this->sentry, null, [$excluded]));
         $this->schedule->add(RecurringMessage::cron('0 0 * * *', new SendDailyReportMessage()));
 
         $this->consume($this->getScheduledEnvelope());
@@ -683,7 +681,7 @@ final class SchedulerListenerTest extends TestCase
      */
     public function testCommandOrServiceCallClassDoesNotExclude(callable $createMessage, string $excluded): void
     {
-        $this->setListener(new SchedulerListener($this->hub, null, [$excluded]));
+        $this->setListener(new SchedulerListener($this->sentry, null, [$excluded]));
         $this->schedule->add(RecurringMessage::cron('0 0 * * *', $createMessage()));
 
         $this->consume($this->getScheduledEnvelope());
@@ -709,7 +707,7 @@ final class SchedulerListenerTest extends TestCase
             ->method('warning')
             ->with('Ignoring the invalid regular expression "/[/" in the excluded messages of the scheduler.');
 
-        $this->setListener(new SchedulerListener($this->hub, null, ['/[/']));
+        $this->setListener(new SchedulerListener($this->sentry, null, ['/[/']));
         $this->schedule->add(RecurringMessage::cron('0 0 * * *', new SendDailyReportMessage()));
 
         $envelope = $this->getScheduledEnvelope();
@@ -723,7 +721,7 @@ final class SchedulerListenerTest extends TestCase
     {
         $this->logger->expects($this->never())->method('warning');
 
-        $this->setListener(new SchedulerListener($this->hub, null, ['app:send-report -all']));
+        $this->setListener(new SchedulerListener($this->sentry, null, ['app:send-report -all']));
         $this->schedule->add(
             RecurringMessage::cron('0 * * * *', new RunCommandMessage('app:send-report --all')),
             RecurringMessage::cron('0 0 * * *', new RunCommandMessage('app:send-report -all'))
@@ -738,7 +736,7 @@ final class SchedulerListenerTest extends TestCase
 
     public function testCustomSlugsRespectExclusions(): void
     {
-        $this->setListener(new SchedulerListener($this->hub, null, ['sales-report', 'app:excluded', SendDailyReportMessage::class]));
+        $this->setListener(new SchedulerListener($this->sentry, null, ['sales-report', 'app:excluded', SendDailyReportMessage::class]));
         $this->schedule->add(
             RecurringMessage::cron('0 * * * *', new Envelope(new RunCommandMessage('app:send-report'), [new SentryMonitorStamp('sales--report')])),
             RecurringMessage::cron('0 * * * *', new Envelope(new RunCommandMessage('app:excluded --force'), [new SentryMonitorStamp('other-report')])),
@@ -942,7 +940,7 @@ final class SchedulerListenerTest extends TestCase
     public function scheduleDataProvider(): iterable
     {
         $crontab = static function (string $value): array {
-            return ['type' => 'crontab', 'value' => $value, 'unit' => ''];
+            return ['type' => 'crontab', 'value' => $value];
         };
         $interval = static function (int $value, string $unit): array {
             return ['type' => 'interval', 'value' => $value, 'unit' => $unit];
@@ -1053,7 +1051,7 @@ final class SchedulerListenerTest extends TestCase
     public function calendarIntervalDataProvider(): iterable
     {
         $crontab = static function (string $value): array {
-            return ['type' => 'crontab', 'value' => $value, 'unit' => ''];
+            return ['type' => 'crontab', 'value' => $value];
         };
         $interval = static function (int $value, string $unit): array {
             return ['type' => 'interval', 'value' => $value, 'unit' => $unit];
@@ -1116,7 +1114,7 @@ final class SchedulerListenerTest extends TestCase
 
     public function testSkippedSchedulesAreLoggedOncePerSlugAndReasonAcrossResets(): void
     {
-        $listener = new SchedulerListener($this->hub);
+        $listener = new SchedulerListener($this->sentry);
         $this->setListener($listener);
         $messages = [];
         $this->logger->method('debug')->willReturnCallback(static function (string $message) use (&$messages): void {
@@ -1241,7 +1239,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame([], $this->checkIns);
         $this->assertSame(0, $calls);
 
-        $this->setListener(new SchedulerListener($this->hub));
+        $this->setListener(new SchedulerListener($this->sentry));
         $this->consume($queued, new \RuntimeException(), 'async');
         $this->consume($queued->with(new RedeliveryStamp(1)), null, 'async');
 
@@ -1251,7 +1249,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertNotNull($config);
         $this->assertSame(['type' => 'interval', 'value' => 1, 'unit' => 'hour'], $config->getSchedule()->toArray());
 
-        $this->setListener(new SchedulerListener($this->hub, null, [SendDailyReportMessage::class]));
+        $this->setListener(new SchedulerListener($this->sentry, null, [SendDailyReportMessage::class]));
         $this->consume($queued, null, 'async');
         $this->assertCount(4, $this->checkIns);
     }
@@ -1268,7 +1266,7 @@ final class SchedulerListenerTest extends TestCase
         // A failed send queues the outer RedispatchMessage. A fresh worker retries the send.
         $serializer = new PhpSerializer();
         $failed = $serializer->decode($serializer->encode($received));
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator()));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator()));
         $this->dispatcher->dispatch(new WorkerMessageReceivedEvent($failed, 'failed'));
         $wrapper = $failed->getMessage();
         $this->assertInstanceOf(RedispatchMessage::class, $wrapper);
@@ -1277,7 +1275,7 @@ final class SchedulerListenerTest extends TestCase
         $this->dispatcher->dispatch($send);
 
         $this->assertSame([], $this->checkIns);
-        $this->setListener(new SchedulerListener($this->hub));
+        $this->setListener(new SchedulerListener($this->sentry));
         $this->consume($serializer->decode($serializer->encode($send->getEnvelope())), null, 'async');
         $this->assertSame(0, $calls);
         $this->assertSame([CheckInStatus::inProgress(), CheckInStatus::ok()], array_column($this->checkIns, 'status'));
@@ -1314,7 +1312,7 @@ final class SchedulerListenerTest extends TestCase
         $this->schedule->add(RecurringMessage::every('1 hour', new SendDailyReportMessage(), '2026-01-01 00:00 UTC'));
         $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
         $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator(), [], $receivers));
 
         $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
         $this->dispatcher->dispatch($received);
@@ -1327,7 +1325,7 @@ final class SchedulerListenerTest extends TestCase
             new RedeliveryStamp(1)
         )));
 
-        $this->setListener(new SchedulerListener($this->hub));
+        $this->setListener(new SchedulerListener($this->sentry));
         $this->consume($queued, null, 'failed');
 
         $this->assertSame(0, $calls);
@@ -1551,18 +1549,15 @@ final class SchedulerListenerTest extends TestCase
             'default_integrations' => false,
         ])->setTransport($transport)->getClient();
 
-        SentrySdk::init()->bindClient($client);
-        $globalHub = SentrySdk::getCurrentHub();
-        $globalTraceId = null;
-        $globalHub->configureScope(static function (Scope $scope) use (&$globalTraceId): void {
-            $globalTraceId = (string) $scope->getPropagationContext()->getTraceId();
-        });
+        SentrySdk::init($client);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $globalTraceId = (string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId();
 
         $container = new ContainerBuilder();
         (new YamlFileLoader($container, new FileLocator(__DIR__ . '/../../src/Resources/config')))->load('services.yaml');
 
-        $hub = HubAdapter::getInstance();
-        $messengerListener = new MessengerListener($hub, true, false, true);
+        $sentry = new Sentry();
+        $messengerListener = new MessengerListener($sentry);
 
         foreach ($container->getDefinition(MessengerListener::class)->getTag('kernel.event_listener') as $tag) {
             if (!\is_string($tag['event'] ?? null) || !\is_string($tag['method'] ?? null)) {
@@ -1574,15 +1569,15 @@ final class SchedulerListenerTest extends TestCase
             $this->dispatcher->addListener($tag['event'], $callable, \is_int($tag['priority'] ?? null) ? $tag['priority'] : 0);
         }
 
-        $this->setListener(new SchedulerListener($hub));
+        $this->setListener(new SchedulerListener($sentry));
         $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage(), 'UTC'));
 
         try {
             $this->assertTrue($this->consume($this->getScheduledEnvelope()));
-            $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+            $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
 
             $this->assertTrue($this->consume($this->getScheduledEnvelope(), new \RuntimeException('boom')));
-            $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+            $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
         } finally {
             SentrySdk::endContext();
         }
@@ -1619,7 +1614,7 @@ final class SchedulerListenerTest extends TestCase
         $this->schedule->add(RecurringMessage::every('1 hour', $message, '2026-01-01 00:00 UTC'));
         $transport = new SchedulerTransport(new MessageGenerator($this->schedule, 'default', new MockClock()));
         $receivers = new ServiceLocator(['scheduler_default' => static function () use ($transport): SchedulerTransport { return $transport; }]);
-        $this->setListener(new SchedulerListener($this->hub, $this->createSendersLocator(), [], $receivers));
+        $this->setListener(new SchedulerListener($this->sentry, $this->createSendersLocator(), [], $receivers));
         $received = new WorkerMessageReceivedEvent($this->getScheduledEnvelope(), 'scheduler_default');
         $this->dispatcher->dispatch($received);
 

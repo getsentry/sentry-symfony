@@ -6,6 +6,7 @@ namespace Sentry\SentryBundle\Tests\End2End;
 
 use Monolog\Logger;
 use Sentry\Event;
+use Sentry\Integration\DedupeIntegration;
 use Sentry\SentryBundle\Monolog\PhpErrorHandler;
 use Sentry\SentryBundle\Monolog\UncaughtExceptionHandler;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithMonologAndListeners;
@@ -154,7 +155,7 @@ final class MonologErrorHandlerEnd2EndTest extends WebTestCase
 
         $this->assertCapturedExceptions([\RuntimeException::class]);
         $this->assertSame('console', StubTransport::$events[0]->getExtra()['monolog.channel']);
-        $this->assertSame('main-command --option1 --option2=foo bar', StubTransport::$events[0]->getExtra()['Full command'] ?? null);
+        $this->assertSame('main-command bar --option1 --option2=foo', StubTransport::$events[0]->getExtra()['Full command'] ?? null);
     }
 
     public function testMessengerHardFailure(): void
@@ -202,7 +203,12 @@ final class MonologErrorHandlerEnd2EndTest extends WebTestCase
         $client = static::createClient(['debug' => false]);
         $client->request('GET', '/exception');
 
-        $this->assertCapturedExceptions([\RuntimeException::class, \RuntimeException::class]);
+        // SDK versions with the DedupeIntegration discard the second capture of the same exception
+        if (class_exists(DedupeIntegration::class)) {
+            $this->assertCapturedExceptions([\RuntimeException::class]);
+        } else {
+            $this->assertCapturedExceptions([\RuntimeException::class, \RuntimeException::class]);
+        }
     }
 
     private function skipIfMessengerIsMissing(): void

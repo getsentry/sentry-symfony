@@ -10,10 +10,10 @@ use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\SentryBundle\EventListener\MessengerListener;
+use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
-use Sentry\State\HubAdapter;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\GlobalScope;
+use Sentry\State\IsolationScope;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -33,14 +33,14 @@ final class MessengerListenerTest extends TestCase
     private $client;
 
     /**
-     * @var MockObject&HubInterface
+     * @var MockObject&Sentry
      */
-    private $hub;
+    private $sentry;
 
     protected function setUp(): void
     {
         $this->client = $this->createMock(ClientInterface::class);
-        $this->hub = $this->createMock(HubInterface::class);
+        $this->sentry = $this->createMock(Sentry::class);
     }
 
     protected function tearDown(): void
@@ -60,15 +60,15 @@ final class MessengerListenerTest extends TestCase
             $this->markTestSkipped('Messenger not supported in this environment.');
         }
 
-        $scope = new Scope();
+        $scope = new IsolationScope();
 
-        $this->hub->expects($this->once())
-            ->method('withScope')
+        $this->sentry->expects($this->once())
+            ->method('withIsolationScope')
             ->willReturnCallback(static function (callable $callback) use ($scope): void {
                 $callback($scope);
             });
 
-        $this->hub->expects($this->exactly(\count($exceptions)))
+        $this->sentry->expects($this->exactly(\count($exceptions)))
             ->method('captureEvent')
             ->withConsecutive(...array_map(function (\Throwable $expectedException) use ($expectedIsHandled): array {
                 return [
@@ -86,17 +86,17 @@ final class MessengerListenerTest extends TestCase
                 ];
             }, $exceptions));
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($this->client);
 
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->hub);
+        $listener = new MessengerListener($this->sentry, true, false);
         $listener->handleWorkerMessageFailedEvent($event);
 
-        $sentryEvent = $scope->applyToEvent(Event::createEvent());
+        $sentryEvent = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
 
         $this->assertNotNull($sentryEvent);
         $this->assertSame($expectedTags, $sentryEvent->getTags());
@@ -194,38 +194,38 @@ final class MessengerListenerTest extends TestCase
         $event = $this->getMessageFailedEvent($envelope, 'receiver', new \Exception(), $retry);
 
         if ($shouldCapture) {
-            $this->hub->expects($this->once())
-                ->method('withScope')
+            $this->sentry->expects($this->once())
+                ->method('withIsolationScope')
                 ->willReturnCallback(static function (callable $callback): void {
-                    $callback(new Scope());
+                    $callback(new IsolationScope());
                 });
 
-            $this->hub->expects($this->once())
+            $this->sentry->expects($this->once())
                 ->method('captureEvent')
                 ->with(
                     $this->isInstanceOf(Event::class),
                     $this->isInstanceOf(EventHint::class)
                 );
 
-            $this->hub->expects($this->once())
+            $this->sentry->expects($this->once())
                 ->method('getClient')
                 ->willReturn($this->client);
 
             $this->client->expects($this->once())
                 ->method('flush');
         } else {
-            $this->hub->expects($this->never())
-                ->method('withScope');
+            $this->sentry->expects($this->never())
+                ->method('withIsolationScope');
 
-            $this->hub->expects($this->never())
+            $this->sentry->expects($this->never())
                 ->method('captureEvent');
-            $this->hub->expects($this->never())
+            $this->sentry->expects($this->never())
                 ->method('getClient');
             $this->client->expects($this->never())
                 ->method('flush');
         }
 
-        $listener = new MessengerListener($this->hub, $captureSoftFails);
+        $listener = new MessengerListener($this->sentry, $captureSoftFails, false);
         $listener->handleWorkerMessageFailedEvent($event);
     }
 
@@ -265,103 +265,41 @@ final class MessengerListenerTest extends TestCase
             $this->markTestSkipped('Messenger not supported in this environment.');
         }
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($this->client);
 
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->hub);
+        $listener = new MessengerListener($this->sentry, true, false);
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent(Envelope::wrap((object) []), 'receiver'));
     }
 
-    public function testIsolateBreadcrumbsByMessagePushAndPopScopeWhenEnabled(): void
+    public function testDoesNotPushOrPopScopeWhenContextIsolationIsDisabled(): void
     {
         if (!$this->supportsMessenger()) {
             $this->markTestSkipped('Messenger not supported in this environment.');
         }
 
-        // Received event should push
-        $this->hub->expects($this->once())
-            ->method('pushScope');
+        $this->sentry->expects($this->never())
+            ->method('pushIsolationScope');
 
-        // Handled event should pop
-        $this->hub->expects($this->once())
-            ->method('popScope');
+        $this->sentry->expects($this->never())
+            ->method('popIsolationScope');
 
-        $this->hub->expects($this->once())
+        $this->sentry->expects($this->once())
             ->method('getClient')
             ->willReturn($this->client);
 
         $this->client->expects($this->once())
             ->method('flush');
 
-        $listener = new MessengerListener($this->hub, true, true);
+        $listener = new MessengerListener($this->sentry, true, false);
 
         $envelope = Envelope::wrap((object) []);
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
-    }
-
-    public function testIsolateBreadcrumbsByMessageDoesNotPushOrPopWhenDisabled(): void
-    {
-        if (!$this->supportsMessenger()) {
-            $this->markTestSkipped('Messenger not supported in this environment.');
-        }
-
-        $this->hub->expects($this->never())
-            ->method('pushScope');
-
-        $this->hub->expects($this->never())
-            ->method('popScope');
-
-        $this->hub->expects($this->once())
-            ->method('getClient')
-            ->willReturn($this->client);
-
-        $this->client->expects($this->once())
-            ->method('flush');
-
-        $listener = new MessengerListener($this->hub, true, false);
-
-        $envelope = Envelope::wrap((object) []);
-        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
-        $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
-    }
-
-    public function testIsolateBreadcrumbsByMessagePopsAfterFailureWhenEnabled(): void
-    {
-        if (!$this->supportsMessenger()) {
-            $this->markTestSkipped('Messenger not supported in this environment.');
-        }
-
-        $this->hub->expects($this->once())
-            ->method('pushScope');
-
-        $this->hub->expects($this->once())
-            ->method('popScope');
-
-        $this->hub->expects($this->once())
-            ->method('withScope')
-            ->willReturnCallback(static function (callable $callback): void {
-                $callback(new Scope());
-            });
-
-        $this->hub->expects($this->once())
-            ->method('getClient')
-            ->willReturn($this->client);
-
-        $this->client->expects($this->once())
-            ->method('flush');
-
-        $listener = new MessengerListener($this->hub, true, true);
-        $envelope = Envelope::wrap((object) []);
-
-        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
-
-        $event = $this->getMessageFailedEvent($envelope, 'receiver', new \Exception('boom'), false);
-        $listener->handleWorkerMessageFailedEvent($event);
     }
 
     public function testSkippedMessagePopsScopeOnceWithoutFlushingClient(): void
@@ -370,11 +308,14 @@ final class MessengerListenerTest extends TestCase
             $this->markTestSkipped('Messenger not supported in this environment.');
         }
 
-        $this->hub->expects($this->once())->method('pushScope');
-        $this->hub->expects($this->once())->method('popScope');
-        $this->hub->expects($this->never())->method('getClient');
+        SentrySdk::init();
+        SentrySdk::startContext();
 
-        $listener = new MessengerListener($this->hub, true, true);
+        $this->sentry->expects($this->once())->method('pushIsolationScope');
+        $this->sentry->expects($this->once())->method('popIsolationScope');
+        $this->sentry->expects($this->never())->method('getClient');
+
+        $listener = new MessengerListener($this->sentry);
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $event = new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'receiver');
 
@@ -391,13 +332,13 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $globalHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener($this->hub, true, false, false);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener($this->sentry, true, false);
         $envelope = Envelope::wrap((object) []);
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testRuntimeContextIsStartedAndEndedForHandledMessage(): void
@@ -407,17 +348,17 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $globalHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener(HubAdapter::getInstance(), true, false, true);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener(new Sentry());
         $envelope = Envelope::wrap((object) []);
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
 
-        $this->assertNotSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertNotSame($globalContext, SentrySdk::getCurrentRuntimeContext());
 
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testRuntimeContextIsEndedForSkippedMessage(): void
@@ -427,18 +368,18 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $globalHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener(HubAdapter::getInstance(), true, false, true);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener(new Sentry());
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $event = new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'receiver');
 
         $listener->handleWorkerMessageReceivedEvent($event);
-        $this->assertNotSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertNotSame($globalContext, SentrySdk::getCurrentRuntimeContext());
 
         $event->shouldHandle(false);
         $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testSkippedMessagePreservesAnExistingRuntimeContext(): void
@@ -449,18 +390,20 @@ final class MessengerListenerTest extends TestCase
 
         SentrySdk::init();
         SentrySdk::startContext();
-        $outerHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener($this->hub, true, true, true);
+        $outerContext = SentrySdk::getCurrentRuntimeContext();
+        $outerScope = SentrySdk::getIsolationScope();
+        $listener = new MessengerListener(new Sentry());
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $event = new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'receiver');
 
-        $this->hub->expects($this->once())->method('pushScope');
-        $this->hub->expects($this->once())->method('popScope');
         $listener->handleWorkerMessageReceivedEvent($event);
+        SentrySdk::getIsolationScope()->setUser(['id' => 'skipped']);
         $event->shouldHandle(false);
         $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
 
-        $this->assertSame($outerHub, SentrySdk::getCurrentHub());
+        $this->assertSame($outerContext, SentrySdk::getCurrentRuntimeContext());
+        $this->assertSame($outerScope, SentrySdk::getIsolationScope());
+        $this->assertNull($outerScope->getUser());
     }
 
     public function testHandledMessagePreservesAnExistingRuntimeContext(): void
@@ -471,17 +414,17 @@ final class MessengerListenerTest extends TestCase
 
         SentrySdk::init();
         SentrySdk::startContext();
-        $outerHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener($this->hub, true, true, true);
+        $outerContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener($this->sentry, true, true);
         $envelope = Envelope::wrap((object) []);
 
-        $this->hub->expects($this->once())->method('pushScope');
-        $this->hub->expects($this->once())->method('popScope');
+        $this->sentry->expects($this->once())->method('pushIsolationScope');
+        $this->sentry->expects($this->once())->method('popIsolationScope');
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
 
-        $this->assertSame($outerHub, SentrySdk::getCurrentHub());
+        $this->assertSame($outerContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testFailedMessagePreservesAnExistingRuntimeContext(): void
@@ -492,17 +435,17 @@ final class MessengerListenerTest extends TestCase
 
         SentrySdk::init();
         SentrySdk::startContext();
-        $outerHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener($this->hub, false, true, true);
+        $outerContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener($this->sentry, false, true);
         $envelope = Envelope::wrap((object) []);
 
-        $this->hub->expects($this->once())->method('pushScope');
-        $this->hub->expects($this->once())->method('popScope');
+        $this->sentry->expects($this->once())->method('pushIsolationScope');
+        $this->sentry->expects($this->once())->method('popIsolationScope');
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
         $listener->handleWorkerMessageFailedEvent($this->getMessageFailedEvent($envelope, 'receiver', new \Exception('retrying'), true));
 
-        $this->assertSame($outerHub, SentrySdk::getCurrentHub());
+        $this->assertSame($outerContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testWorkerRunningDoesNotEndRuntimeContextBeforeAcknowledgement(): void
@@ -512,17 +455,17 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $listener = new MessengerListener(HubAdapter::getInstance(), true, false, true);
+        $listener = new MessengerListener(new Sentry());
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $envelope = Envelope::wrap((object) []);
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
-        $messageHub = SentrySdk::getCurrentHub();
+        $messageContext = SentrySdk::getCurrentRuntimeContext();
 
         $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
 
-        $this->assertSame($messageHub, SentrySdk::getCurrentHub());
+        $this->assertSame($messageContext, SentrySdk::getCurrentRuntimeContext());
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'receiver'));
-        $this->assertNotSame($messageHub, SentrySdk::getCurrentHub());
+        $this->assertNotSame($messageContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testBatchHandlerRuntimeContextSurvivesSkippedMessageAndEndsOnAcknowledgement(): void
@@ -532,26 +475,26 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $globalHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener(HubAdapter::getInstance(), true, false, true);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener(new Sentry());
         $worker = new Worker([], $this->createMock(MessageBusInterface::class));
         $batchEnvelope = Envelope::wrap((object) []);
         $skippedEvent = new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'receiver');
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($batchEnvelope, 'receiver'));
-        $batchHub = SentrySdk::getCurrentHub();
-        $this->assertNotSame($globalHub, $batchHub);
+        $batchContext = SentrySdk::getCurrentRuntimeContext();
+        $this->assertNotSame($globalContext, $batchContext);
 
         $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
-        $this->assertSame($batchHub, SentrySdk::getCurrentHub());
+        $this->assertSame($batchContext, SentrySdk::getCurrentRuntimeContext());
 
         $listener->handleWorkerMessageReceivedEvent($skippedEvent);
         $skippedEvent->shouldHandle(false);
         $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
-        $this->assertSame($batchHub, SentrySdk::getCurrentHub());
+        $this->assertSame($batchContext, SentrySdk::getCurrentRuntimeContext());
 
         $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($batchEnvelope, 'receiver'));
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     public function testRuntimeContextIsEndedForFailedMessageEvenIfSoftFailIsSkipped(): void
@@ -561,18 +504,18 @@ final class MessengerListenerTest extends TestCase
         }
 
         SentrySdk::init();
-        $globalHub = SentrySdk::getCurrentHub();
-        $listener = new MessengerListener(HubAdapter::getInstance(), false, false, true);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $listener = new MessengerListener(new Sentry(), false);
         $envelope = Envelope::wrap((object) []);
 
         $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'receiver'));
 
-        $this->assertNotSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertNotSame($globalContext, SentrySdk::getCurrentRuntimeContext());
 
         $event = $this->getMessageFailedEvent($envelope, 'receiver', new \Exception('retrying'), true);
         $listener->handleWorkerMessageFailedEvent($event);
 
-        $this->assertSame($globalHub, SentrySdk::getCurrentHub());
+        $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
     }
 
     private function getMessageFailedEvent(Envelope $envelope, string $receiverName, \Throwable $error, bool $retry): WorkerMessageFailedEvent

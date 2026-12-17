@@ -6,7 +6,7 @@ namespace Sentry\SentryBundle\Tracing\Cache;
 
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\InvalidArgumentException;
-use Sentry\State\HubInterface;
+use Sentry\SentryBundle\Sentry;
 use Sentry\Tracing\SpanContext;
 use Symfony\Component\Cache\Adapter\AdapterInterface;
 use Symfony\Component\Cache\Adapter\TagAwareAdapterInterface;
@@ -25,16 +25,16 @@ use Symfony\Contracts\Cache\CacheInterface;
 trait TraceableCacheAdapterTrait
 {
     /**
-     * @var HubInterface The current hub
+     * @var Sentry
      */
-    private $hub;
+    private $sentry;
 
     /**
      * @var AdapterInterface|TagAwareAdapterInterface The decorated adapter
      *
      * @phpstan-var T
      */
-    private $decoratedAdapter;
+    protected $decoratedAdapter;
 
     /**
      * @var string|null
@@ -93,7 +93,7 @@ trait TraceableCacheAdapterTrait
     {
         return $this->traceFunction('cache.remove', function () use ($key): bool {
             if (!$this->decoratedAdapter instanceof CacheInterface) {
-                throw new \BadMethodCallException(\sprintf('The %s::delete() method is not supported because the decorated adapter does not implement the "%s" interface.', self::class, CacheInterface::class));
+                throw new \BadMethodCallException(\sprintf('The %s::delete() method is not supported because the decorated adapter does not implement the "%s" interface.', static::class, CacheInterface::class));
             }
 
             return $this->decoratedAdapter->delete($key);
@@ -197,7 +197,7 @@ trait TraceableCacheAdapterTrait
      */
     private function traceFunction(string $spanOperation, \Closure $callback, ?string $spanDescription = null)
     {
-        $span = $this->hub->getSpan();
+        $span = $this->sentry->getSpan();
 
         // Exit early if we have no span.
         if (null === $span) {
@@ -264,9 +264,9 @@ trait TraceableCacheAdapterTrait
     private function traceGet(string $key, callable $callback, ?float $beta = null, ?array &$metadata = null)
     {
         if (!$this->decoratedAdapter instanceof CacheInterface) {
-            throw new \BadMethodCallException(\sprintf('The %s::get() method is not supported because the decorated adapter does not implement the "%s" interface.', self::class, CacheInterface::class));
+            throw new \BadMethodCallException(\sprintf('The %s::get() method is not supported because the decorated adapter does not implement the "%s" interface.', static::class, CacheInterface::class));
         }
-        $parentSpan = $this->hub->getSpan();
+        $parentSpan = $this->sentry->getSpan();
 
         // If we don't have a parent span we can just forward it.
         if (null === $parentSpan) {
@@ -282,7 +282,7 @@ trait TraceableCacheAdapterTrait
         $getSpan = $parentSpan->startChild($spanContext);
 
         try {
-            $this->hub->setSpan($getSpan);
+            $this->sentry->setSpan($getSpan);
 
             $wasMiss = null;
             $saveStartTimestamp = null;
@@ -349,7 +349,7 @@ trait TraceableCacheAdapterTrait
             return $value;
         } finally {
             // We always want to restore the previous parent span.
-            $this->hub->setSpan($parentSpan);
+            $this->sentry->setSpan($parentSpan);
         }
     }
 
