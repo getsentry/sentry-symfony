@@ -159,7 +159,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame(CheckInStatus::ok(), $finish['status']);
         $this->assertIsFloat($finish['duration']);
         $this->assertSame('check-in-id-1', $finish['check_in_id']);
-        $this->assertSame($start['monitor_config'], $finish['monitor_config']);
+        $this->assertNull($finish['monitor_config']);
     }
 
     public function testFailedRun(): void
@@ -171,6 +171,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertCount(2, $this->checkIns);
         $this->assertSame(CheckInStatus::error(), $this->checkIns[1]['status']);
         $this->assertSame('check-in-id-1', $this->checkIns[1]['check_in_id']);
+        $this->assertNull($this->checkIns[1]['monitor_config']);
     }
 
     public function testRunCancelledByAListenerIsNotReported(): void
