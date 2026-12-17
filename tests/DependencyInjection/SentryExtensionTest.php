@@ -481,6 +481,7 @@ abstract class SentryExtensionTest extends TestCase
             'before_send_transaction' => new Reference('App\\Sentry\\BeforeSendTransactionCallback'),
             'before_send_check_in' => new Reference('App\\Sentry\\BeforeSendCheckInCallback'),
             'before_send_log' => new Reference('App\\Sentry\\BeforeSendLogsCallback'),
+            'before_send_metric' => new Reference('App\\Sentry\\BeforeSendMetricCallback'),
             'trace_propagation_targets' => ['website.invalid'],
             'strict_trace_continuation' => true,
             'tags' => [
