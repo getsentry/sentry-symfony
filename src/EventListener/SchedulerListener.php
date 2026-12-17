@@ -83,7 +83,7 @@ final class SchedulerListener implements ResetInterface
     private $receiverLocator;
 
     /**
-     * @var array<string, array{slug: string, check_in_id: string, monitor_config: MonitorConfig, started_at: float}>
+     * @var array<string, array{slug: string, check_in_id: string, started_at: float}>
      */
     private $checkIns = [];
 
@@ -235,7 +235,6 @@ final class SchedulerListener implements ResetInterface
         $this->checkIns[$this->getKey($context, $message)] = [
             'slug' => $slug,
             'check_in_id' => $checkInId,
-            'monitor_config' => $monitorConfig,
             'started_at' => $startedAt,
         ];
     }
@@ -256,7 +255,7 @@ final class SchedulerListener implements ResetInterface
                 $checkIn['slug'],
                 $status,
                 microtime(true) - $checkIn['started_at'],
-                $checkIn['monitor_config'],
+                null,
                 $checkIn['check_in_id']
             );
         } catch (\Throwable $exception) {
