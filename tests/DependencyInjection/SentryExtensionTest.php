@@ -459,6 +459,7 @@ abstract class SentryExtensionTest extends TestCase
             'profiles_sampler' => new Reference('App\\Sentry\\Profiling\\ProfilesSampler'),
             'profile_session_sample_rate' => 1,
             'profile_lifecycle' => 'trace',
+            'profiler_factory' => new Reference('App\\Sentry\\Profiling\\ProfilerFactory'),
             'enable_logs' => true,
             'log_flush_threshold' => 2,
             'metric_flush_threshold' => 3,
@@ -543,6 +544,7 @@ abstract class SentryExtensionTest extends TestCase
             'http_ssl_verify_peer' => true,
             'http_ssl_native_ca' => true,
             'http_compression' => true,
+            'http_enable_curl_share_handle' => true,
             'capture_silenced_errors' => true,
             'max_request_body_size' => 'none',
             'class_serializers' => [

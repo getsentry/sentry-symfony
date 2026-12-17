@@ -107,6 +107,7 @@ final class Configuration implements ConfigurationInterface
                             ->values(['manual', 'trace'])
                             ->info('Whether the continuous profiler is started and stopped manually ("manual") or runs while a sampled transaction is active ("trace").')
                         ->end()
+                        ->scalarNode('profiler_factory')->end()
                         ->booleanNode('enable_logs')->end()
                         ->variableNode('log_flush_threshold')->defaultNull()->end()
                         ->variableNode('metric_flush_threshold')->defaultNull()->end()
@@ -221,6 +222,7 @@ final class Configuration implements ConfigurationInterface
                         ->booleanNode('http_ssl_verify_peer')->end()
                         ->booleanNode('http_ssl_native_ca')->end()
                         ->booleanNode('http_compression')->end()
+                        ->booleanNode('http_enable_curl_share_handle')->end()
                         ->booleanNode('capture_silenced_errors')->end()
                         ->enumNode('max_request_body_size')
                             ->values([
