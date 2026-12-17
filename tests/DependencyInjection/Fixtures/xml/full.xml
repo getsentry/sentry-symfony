@@ -31,6 +31,7 @@
                         before-send-transaction="App\Sentry\BeforeSendTransactionCallback"
                         before-send-check-in="App\Sentry\BeforeSendCheckInCallback"
                         before-send-log="App\Sentry\BeforeSendLogsCallback"
+                        before-send-metric="App\Sentry\BeforeSendMetricCallback"
                         error-types="E_ALL"
                         max-breadcrumbs="1"
                         max-breadth="500"
