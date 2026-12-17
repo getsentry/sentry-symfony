@@ -149,17 +149,17 @@ abstract class AbstractConsoleListenerTest extends TestCase
 
         yield 'The value of a sensitive option given as separate token' => [
             ['bin/console', 'app:import', '--password', 'secret'],
-            "'app:import' --password [Filtered]",
+            "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option given with its shortcut' => [
             ['bin/console', 'app:import', '-p', 'secret'],
-            "'app:import' -p [Filtered]",
+            "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option given right after its shortcut' => [
             ['bin/console', 'app:import', '-psecret'],
-            "'app:import' -p[Filtered]",
+            "'app:import' --password=[Filtered]",
         ];
 
         yield 'The value of a sensitive option that is escaped' => [
@@ -174,13 +174,181 @@ abstract class AbstractConsoleListenerTest extends TestCase
 
         yield 'The value of a sensitive option given right after combined shortcuts' => [
             ['bin/console', 'app:import', '-fpsecret'],
-            "'app:import' -fp[Filtered]",
+            "'app:import' --password=[Filtered] --force",
+        ];
+
+        yield 'The value of a sensitive option with special characters right after its shortcut' => [
+            ['bin/console', 'app:import', '-pS3cret!'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'The value of a sensitive option with special characters right after combined shortcuts' => [
+            ['bin/console', 'app:import', '-fpS3cret!'],
+            "'app:import' --password=[Filtered] --force",
+        ];
+
+        yield 'The value of a sensitive option after a shortcut and "="' => [
+            ['bin/console', 'app:import', '-p=secret'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'The value of a sensitive option with special characters after a shortcut and "="' => [
+            ['bin/console', 'app:import', '-p=S3cret!'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'The value of a sensitive option containing "=" and special characters right after its shortcut' => [
+            ['bin/console', 'app:import', '-pfoo=S3cret!'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'The value of a sensitive option starting with "-" right after its shortcut' => [
+            ['bin/console', 'app:import', '-p-S3cret!'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'The value of a sensitive option containing whitespace right after its shortcut' => [
+            ['bin/console', 'app:import', '-pmy secret', '--limit=10'],
+            "'app:import' --password=[Filtered] --limit=10",
+        ];
+
+        yield 'The value of a sensitive argument starting with "-" and special characters after "--"' => [
+            ['bin/console', 'app:import', '--', '-S3cret!'],
+            "'app:import' [Filtered]",
+        ];
+
+        yield 'The value of a sensitive argument starting with "-" and "=" with special characters after "--"' => [
+            ['bin/console', 'app:import', '--', '-foo=S3cret!'],
+            "'app:import' [Filtered]",
+        ];
+
+        yield 'Two sensitive parameters with the same value' => [
+            ['bin/console', 'app:import', 'S3cret!', '-pS3cret!'],
+            "'app:import' [Filtered] --password=[Filtered]",
+        ];
+
+        yield 'A sensitive value that is a prefix of another sensitive value' => [
+            ['bin/console', 'app:import', 'foo', '-pfoo bar'],
+            "'app:import' [Filtered] --password=[Filtered]",
         ];
 
         yield 'The arguments and options of an invalid input are filtered' => [
             ['bin/console', 'app:import', '--unknown', '--password=secret'],
             "'app:import' [Filtered]",
         ];
+    }
+
+    /**
+     * @param string[] $argv
+     *
+     * @dataProvider handleConsoleCommandEventDefaultAndComplexOptionsDataProvider
+     */
+    public function testHandleConsoleCommandEventDefaultAndComplexOptions(array $argv, string $expectedFullCommand): void
+    {
+        $listenerClass = static::getListenerClass();
+        $scope = new IsolationScope();
+        $listener = new $listenerClass($this->sentry);
+
+        $this->sentry->expects($this->once())
+            ->method('pushIsolationScope')
+            ->willReturn($scope);
+
+        $command = new Command('app:import');
+        $command->setDefinition(new InputDefinition([
+            new InputArgument('command'),
+            new InputArgument('token', InputArgument::OPTIONAL, '', 'default-token'),
+            new InputOption('env', 'e', InputOption::VALUE_REQUIRED, '', 'dev'),
+            new InputOption('password', 'p', InputOption::VALUE_REQUIRED, '', 'default-password'),
+            new InputOption('format', null, InputOption::VALUE_OPTIONAL, '', 'json'),
+            new InputOption('tag', 't', InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY),
+        ]));
+
+        $input = new ArgvInput($argv);
+        $input->bind($command->getDefinition());
+
+        $listener->handleConsoleCommandEvent(new ConsoleCommandEvent($command, $input, new NullOutput()));
+
+        $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
+
+        $this->assertNotNull($event);
+        $this->assertSame(['Full command' => $expectedFullCommand], $event->getExtra());
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public function handleConsoleCommandEventDefaultAndComplexOptionsDataProvider(): \Generator
+    {
+        yield 'Unpassed options and arguments with defaults are omitted' => [
+            ['bin/console', 'app:import'],
+            "'app:import'",
+        ];
+
+        yield 'Explicitly passed option equal to its default is kept (long form)' => [
+            ['bin/console', 'app:import', '--env=dev'],
+            "'app:import' --env=dev",
+        ];
+
+        yield 'Explicitly passed option equal to its default is kept (shortcut)' => [
+            ['bin/console', 'app:import', '-edev'],
+            "'app:import' --env=dev",
+        ];
+
+        yield 'Explicitly passed sensitive option equal to its default is kept and filtered' => [
+            ['bin/console', 'app:import', '--password=default-password'],
+            "'app:import' --password=[Filtered]",
+        ];
+
+        yield 'Option-like argument after "--" is not mistaken for an explicitly passed default option' => [
+            ['bin/console', 'app:import', '--', '--env=dev'],
+            "'app:import' [Filtered]",
+        ];
+
+        yield 'Optional value option passed without a value' => [
+            ['bin/console', 'app:import', '--format'],
+            "'app:import' --format",
+        ];
+
+        yield 'Array option values are repeated and escaped' => [
+            ['bin/console', 'app:import', '-t', 'alpha', '--tag=beta gamma'],
+            "'app:import' --tag=alpha --tag='beta gamma'",
+        ];
+    }
+
+    public function testHandleConsoleCommandEventHandlesNegatableOptions(): void
+    {
+        if (!\defined(InputOption::class . '::VALUE_NEGATABLE')) {
+            $this->markTestSkipped('InputOption::VALUE_NEGATABLE requires Symfony 5.3+.');
+        }
+
+        $command = new Command('app:import');
+        $command->setDefinition(new InputDefinition([
+            new InputArgument('command'),
+            new InputOption('ansi', null, InputOption::VALUE_NEGATABLE, '', false),
+        ]));
+
+        foreach ([
+            [['bin/console', 'app:import'], "'app:import'"],
+            [['bin/console', 'app:import', '--ansi'], "'app:import' --ansi"],
+            [['bin/console', 'app:import', '--no-ansi'], "'app:import' --no-ansi"],
+        ] as [$argv, $expectedFullCommand]) {
+            $scope = new IsolationScope();
+            $sentry = $this->createMock(Sentry::class);
+            $sentry->expects($this->once())->method('pushIsolationScope')->willReturn($scope);
+
+            $listenerClass = static::getListenerClass();
+            $listener = new $listenerClass($sentry);
+
+            $input = new ArgvInput($argv);
+            $input->bind($command->getDefinition());
+
+            $listener->handleConsoleCommandEvent(new ConsoleCommandEvent($command, $input, new NullOutput()));
+
+            $event = (new GlobalScope())->merge($scope)->applyToEvent(Event::createEvent());
+
+            $this->assertNotNull($event);
+            $this->assertSame(['Full command' => $expectedFullCommand], $event->getExtra());
+        }
     }
 
     public function testHandleConsoleTerminateEvent(): void

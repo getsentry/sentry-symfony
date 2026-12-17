@@ -46,6 +46,7 @@
         <xsd:attribute name="profiles-sampler" type="xsd:string" />
         <xsd:attribute name="profile-session-sample-rate" type="xsd:float" />
         <xsd:attribute name="profile-lifecycle" type="profile-lifecycle" />
+        <xsd:attribute name="profiler-factory" type="xsd:string" />
         <xsd:attribute name="attach-stacktrace" type="xsd:boolean" />
         <xsd:attribute name="environment" type="xsd:string" />
         <xsd:attribute name="logger" type="xsd:string" />
@@ -72,6 +73,7 @@
         <xsd:attribute name="http-ssl-verify-peer" type="xsd:boolean" />
         <xsd:attribute name="http-ssl-native-ca" type="xsd:boolean" />
         <xsd:attribute name="http-compression" type="xsd:boolean" />
+        <xsd:attribute name="http-enable-curl-share-handle" type="xsd:boolean" />
         <xsd:attribute name="capture-silenced-errors" type="xsd:boolean" />
         <xsd:attribute name="max-request-body-size" type="max-request-body-size" />
         <xsd:attribute name="strict-trace-continuation" type="xsd:boolean" />

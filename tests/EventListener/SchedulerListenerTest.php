@@ -9,16 +9,26 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Sentry\CheckInStatus;
+use Sentry\ClientBuilder;
 use Sentry\ClientInterface;
+use Sentry\Event;
 use Sentry\MonitorConfig;
 use Sentry\Options;
+use Sentry\SentryBundle\EventListener\MessengerListener;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\Scheduler\MonitorConfigStamp;
 use Sentry\SentryBundle\Scheduler\SentryMonitorStamp;
 use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\Tests\EventListener\Fixtures\SendDailyReportMessage;
+use Sentry\SentrySdk;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Config\FileLocator;
 use Symfony\Component\Console\Messenger\RunCommandMessage;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
@@ -159,7 +169,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertSame(CheckInStatus::ok(), $finish['status']);
         $this->assertIsFloat($finish['duration']);
         $this->assertSame('check-in-id-1', $finish['check_in_id']);
-        $this->assertSame($start['monitor_config'], $finish['monitor_config']);
+        $this->assertNull($finish['monitor_config']);
     }
 
     public function testFailedRun(): void
@@ -171,6 +181,7 @@ final class SchedulerListenerTest extends TestCase
         $this->assertCount(2, $this->checkIns);
         $this->assertSame(CheckInStatus::error(), $this->checkIns[1]['status']);
         $this->assertSame('check-in-id-1', $this->checkIns[1]['check_in_id']);
+        $this->assertNull($this->checkIns[1]['monitor_config']);
     }
 
     public function testRunCancelledByAListenerIsNotReported(): void
@@ -1510,6 +1521,90 @@ final class SchedulerListenerTest extends TestCase
         $this->consume(new Envelope(new SendDailyReportMessage(), [new ScheduledStamp($this->createContext($recurringMessage))]));
 
         $this->assertSame([], $this->checkIns);
+    }
+
+    public function testClosingCheckInSharesTraceIdWithOpeningCheckInAndErrorWhenContextIsIsolated(): void
+    {
+        $transport = new class implements TransportInterface {
+            /**
+             * @var list<Event>
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        $client = ClientBuilder::create([
+            'dsn' => 'https://public@example.invalid/1',
+            'default_integrations' => false,
+        ])->setTransport($transport)->getClient();
+
+        SentrySdk::init($client);
+        $globalContext = SentrySdk::getCurrentRuntimeContext();
+        $globalTraceId = (string) SentrySdk::getIsolationScope()->getPropagationContext()->getTraceId();
+
+        $container = new ContainerBuilder();
+        (new YamlFileLoader($container, new FileLocator(__DIR__ . '/../../src/Resources/config')))->load('services.yaml');
+
+        $sentry = new Sentry();
+        $messengerListener = new MessengerListener($sentry);
+
+        foreach ($container->getDefinition(MessengerListener::class)->getTag('kernel.event_listener') as $tag) {
+            if (!\is_string($tag['event'] ?? null) || !\is_string($tag['method'] ?? null)) {
+                continue;
+            }
+
+            /** @var callable $callable */
+            $callable = [$messengerListener, $tag['method']];
+            $this->dispatcher->addListener($tag['event'], $callable, \is_int($tag['priority'] ?? null) ? $tag['priority'] : 0);
+        }
+
+        $this->setListener(new SchedulerListener($sentry));
+        $this->schedule->add(RecurringMessage::cron('0 * * * *', new SendDailyReportMessage(), 'UTC'));
+
+        try {
+            $this->assertTrue($this->consume($this->getScheduledEnvelope()));
+            $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
+
+            $this->assertTrue($this->consume($this->getScheduledEnvelope(), new \RuntimeException('boom')));
+            $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
+        } finally {
+            SentrySdk::endContext();
+        }
+
+        // First run: in_progress + ok check-ins
+        // Second run: in_progress + error check-ins + captured exception event
+        $capturedEvents = $transport->events;
+        $this->assertCount(5, $capturedEvents);
+
+        $firstOpen = $capturedEvents[0];
+        $firstClose = $capturedEvents[1];
+        $firstTraceId = $firstOpen->getContexts()['trace']['trace_id'] ?? null;
+
+        $this->assertNotNull($firstTraceId);
+        $this->assertNotSame($globalTraceId, $firstTraceId);
+        $this->assertSame($firstTraceId, $firstClose->getContexts()['trace']['trace_id'] ?? null);
+
+        $secondOpen = $capturedEvents[2];
+        $secondTraceId = $secondOpen->getContexts()['trace']['trace_id'] ?? null;
+
+        $this->assertNotNull($secondTraceId);
+        $this->assertNotSame($globalTraceId, $secondTraceId);
+        $this->assertNotSame($firstTraceId, $secondTraceId);
+
+        foreach ([$capturedEvents[3], $capturedEvents[4]] as $followUpEvent) {
+            $this->assertSame($secondTraceId, $followUpEvent->getContexts()['trace']['trace_id'] ?? null);
+        }
     }
 
     private function receiveRedispatchMessage(int &$calls): Envelope
