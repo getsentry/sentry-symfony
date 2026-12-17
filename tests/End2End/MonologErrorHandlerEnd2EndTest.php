@@ -155,7 +155,7 @@ final class MonologErrorHandlerEnd2EndTest extends WebTestCase
 
         $this->assertCapturedExceptions([\RuntimeException::class]);
         $this->assertSame('console', StubTransport::$events[0]->getExtra()['monolog.channel']);
-        $this->assertSame('main-command --option1 --option2=foo bar', StubTransport::$events[0]->getExtra()['Full command'] ?? null);
+        $this->assertSame('main-command bar --option1 --option2=foo', StubTransport::$events[0]->getExtra()['Full command'] ?? null);
     }
 
     public function testMessengerHardFailure(): void

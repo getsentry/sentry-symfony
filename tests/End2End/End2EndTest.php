@@ -236,7 +236,7 @@ class End2EndTest extends WebTestCase
         $this->assertEventCount(1);
         $this->assertCount(1, StubTransport::$events);
         $this->assertSame(
-            ['Full command' => 'main-command --option1 --option2=foo bar'],
+            ['Full command' => 'main-command bar --option1 --option2=foo'],
             StubTransport::$events[0]->getExtra()
         );
     }
