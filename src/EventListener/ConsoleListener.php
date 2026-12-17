@@ -20,6 +20,7 @@ use Symfony\Component\Console\Event\ConsoleErrorEvent;
 use Symfony\Component\Console\Event\ConsoleTerminateEvent;
 use Symfony\Component\Console\Exception\ExceptionInterface;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Input\InputOption;
 
 /**
  * This listener handles all errors thrown while running a console command and
@@ -78,54 +79,116 @@ class ConsoleListener
      */
     private function getFullCommand(ArgvInput $input, ?Command $command): string
     {
-        $fullCommand = (string) $input;
-
         if (DataCollectionPolicy::fromHub($this->hub)->isLegacyMode()) {
-            return $fullCommand;
+            return (string) $input;
         }
 
-        // The tokens after an invalid one, e.g. an unknown option, are not parsed,
-        // so it is unknown whether their values are sensitive so we assume they are.
-        if (null !== $command && !self::isValidInput($input, $command)) {
-            return $input->escapeToken((string) $command->getName()) . ' ' . KeyValueDataFilter::FILTERED_VALUE;
+        if (null === $command) {
+            return KeyValueDataFilter::FILTERED_VALUE;
         }
 
-        $parameters = array_merge($input->getArguments(), $input->getOptions());
+        $definition = $command->getDefinition();
 
-        $filteredParameters = (new KeyValueDataFilter(KeyValueCollectionBehavior::denyList()))->filterKeyValueData($parameters);
-        if (null === $filteredParameters) {
-            return $fullCommand;
+        try {
+            // A copy is bound to not change the input of the command
+            $boundInput = clone $input;
+            $boundInput->bind($definition);
+        } catch (ExceptionInterface $exception) {
+            // The tokens after an invalid one, e.g. an unknown option, are not parsed,
+            // so it is unknown whether their values are sensitive so we assume they are.
+            $commandName = $command->getName();
+
+            return null !== $commandName && '' !== $commandName
+                ? $input->escapeToken($commandName) . ' ' . KeyValueDataFilter::FILTERED_VALUE
+                : KeyValueDataFilter::FILTERED_VALUE;
         }
 
-        foreach ($filteredParameters as $name => $value) {
-            if (KeyValueDataFilter::FILTERED_VALUE !== $value) {
+        $filter = new KeyValueDataFilter(KeyValueCollectionBehavior::denyList());
+        $parts = [];
+
+        $arguments = $boundInput->getArguments();
+        $filteredArguments = $filter->filterKeyValueData($arguments) ?? $arguments;
+
+        if (!$definition->hasArgument('command') && null !== $command->getName() && '' !== $command->getName()) {
+            $parts[] = $input->escapeToken($command->getName());
+        }
+
+        foreach ($definition->getArguments() as $name => $argument) {
+            if (!\array_key_exists($name, $arguments)) {
                 continue;
             }
 
-            foreach ((array) $parameters[$name] as $sensitiveValue) {
-                if (!\is_string($sensitiveValue) || '' === $sensitiveValue) {
-                    continue;
-                }
+            $rawValue = $arguments[$name];
+            if (null === $rawValue || [] === $rawValue || (!$argument->isRequired() && $rawValue === $argument->getDefault())) {
+                continue;
+            }
 
-                // The value is either its own token, follows a "=" or shortcuts, e.g. "--password secret", "--password=secret" or "-fpsecret"
-                $pattern = '/(^|\s|=|\s-[a-zA-Z]+)' . preg_quote($input->escapeToken($sensitiveValue), '/') . '(?=\s|$)/';
-                $fullCommand = preg_replace($pattern, '$1' . KeyValueDataFilter::FILTERED_VALUE, $fullCommand) ?? $fullCommand;
+            $isFiltered = KeyValueDataFilter::FILTERED_VALUE === ($filteredArguments[$name] ?? null);
+
+            foreach (\is_array($rawValue) ? $rawValue : [$rawValue] as $value) {
+                if ($isFiltered) {
+                    $parts[] = KeyValueDataFilter::FILTERED_VALUE;
+                } elseif (\is_scalar($value)) {
+                    $parts[] = $input->escapeToken((string) $value);
+                }
             }
         }
 
-        return $fullCommand;
-    }
+        $options = $boundInput->getOptions();
+        $filteredOptions = $filter->filterKeyValueData($options) ?? $options;
 
-    private static function isValidInput(ArgvInput $input, Command $command): bool
-    {
-        try {
-            // A copy is bound to not change the input of the command
-            (clone $input)->bind($command->getDefinition());
-        } catch (ExceptionInterface $exception) {
-            return false;
+        foreach ($definition->getOptions() as $name => $option) {
+            if (!\array_key_exists($name, $options)) {
+                continue;
+            }
+
+            $rawValue = $options[$name];
+            if ($rawValue === $option->getDefault() && !self::hasOption($input, $option)) {
+                continue;
+            }
+
+            if (!$option->acceptValue()) {
+                if (false === $rawValue && method_exists($option, 'isNegatable') && $option->isNegatable()) {
+                    $parts[] = '--no-' . $name;
+                } elseif (true === $rawValue) {
+                    $parts[] = '--' . $name;
+                }
+
+                continue;
+            }
+
+            $isFiltered = KeyValueDataFilter::FILTERED_VALUE === ($filteredOptions[$name] ?? null);
+
+            foreach (\is_array($rawValue) ? $rawValue : [$rawValue] as $value) {
+                if (null === $value) {
+                    $parts[] = '--' . $name;
+                } elseif ($isFiltered) {
+                    $parts[] = '--' . $name . '=' . KeyValueDataFilter::FILTERED_VALUE;
+                } elseif (\is_scalar($value)) {
+                    $parts[] = '--' . $name . '=' . $input->escapeToken((string) $value);
+                }
+            }
         }
 
-        return true;
+        return implode(' ', $parts);
+    }
+
+    private static function hasOption(ArgvInput $input, InputOption $option): bool
+    {
+        $names = ['--' . $option->getName()];
+
+        if (method_exists($option, 'isNegatable') && $option->isNegatable()) {
+            $names[] = '--no-' . $option->getName();
+        }
+
+        $shortcut = $option->getShortcut();
+        if (null !== $shortcut) {
+            foreach (explode('|', $shortcut) as $short) {
+                $names[] = '-' . $short;
+            }
+        }
+
+        return $input->hasParameterOption($names, true);
     }
 
     /**

@@ -64,7 +64,7 @@ final class DataCollectionConsoleEnd2EndTest extends KernelTestCase
             [__DIR__ . '/App/config/data_collection/defaults.yml'],
             ['--api-key=secret', '--option1', 'bar'],
             'This is an intentional error',
-            'main-command --api-key=[Filtered] --option1 bar',
+            'main-command bar --option1 --api-key=[Filtered]',
         ];
 
         yield 'The data collection options filter the arguments and options of an invalid input' => [
