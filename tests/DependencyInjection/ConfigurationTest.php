@@ -313,6 +313,46 @@ final class ConfigurationTest extends TestCase
         yield ['profile_session_sample_rate', 2, 'The value 2 is too big for path "sentry.options.profile_session_sample_rate". Should be less than or equal to 1'];
     }
 
+    /**
+     * @dataProvider profilerFactoryOptionDataProvider
+     */
+    public function testProfilerFactoryOption(?string $value): void
+    {
+        /** @var array{options: array{profiler_factory: string|null}} $config */
+        $config = $this->processConfiguration(['options' => ['profiler_factory' => $value]]);
+
+        $this->assertSame($value, $config['options']['profiler_factory']);
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public static function profilerFactoryOptionDataProvider(): \Generator
+    {
+        yield ['App\\Sentry\\Profiling\\ProfilerFactory'];
+        yield [null];
+    }
+
+    /**
+     * @dataProvider httpEnableCurlShareHandleOptionDataProvider
+     */
+    public function testHttpEnableCurlShareHandleOption(bool $value): void
+    {
+        /** @var array{options: array{http_enable_curl_share_handle: bool}} $config */
+        $config = $this->processConfiguration(['options' => ['http_enable_curl_share_handle' => $value]]);
+
+        $this->assertSame($value, $config['options']['http_enable_curl_share_handle']);
+    }
+
+    /**
+     * @return \Generator<mixed>
+     */
+    public static function httpEnableCurlShareHandleOptionDataProvider(): \Generator
+    {
+        yield [true];
+        yield [false];
+    }
+
     public function testLogFlushThresholdOption(): void
     {
         /** @var array{options: array{log_flush_threshold: int}} $config */

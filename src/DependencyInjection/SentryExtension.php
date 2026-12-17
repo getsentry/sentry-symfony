@@ -157,6 +157,10 @@ final class SentryExtension extends ConfigurableExtension
             $options['profiles_sampler'] = new Reference($options['profiles_sampler']);
         }
 
+        if (\is_string($options['profiler_factory'] ?? null)) {
+            $options['profiler_factory'] = new Reference($options['profiler_factory']);
+        }
+
         if (\is_string($options['before_send'] ?? null)) {
             $options['before_send'] = new Reference($options['before_send']);
         }
