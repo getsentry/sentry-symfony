@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## 5.18.0
+
+The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.18.0.
+
+### Features
+
+- Add automatic cron check-in monitoring for Symfony Scheduler recurring messages via the `scheduler` configuration section, with `excluded_messages` to skip specific message classes, commands, service calls, or monitor slugs. [(#1093)](https://github.com/getsentry/sentry-symfony/pull/1093)
+
+  ```yaml
+  sentry:
+      scheduler:
+          enabled: true
+          excluded_messages:
+              - 'app:cleanup'
+              - '/^reports-/'
+  ```
+
+- Add `Sentry\SentryBundle\Scheduler\SentryMonitorStamp` to set an explicit Sentry monitor slug on scheduled messages. [(#1211)](https://github.com/getsentry/sentry-symfony/pull/1211)
+- Add configuration support for the `profiler_factory` and `http_enable_curl_share_handle` SDK options. [(#1236)](https://github.com/getsentry/sentry-symfony/pull/1236)
+
+### Bug fixes
+
+- Fix sensitive console command arguments and options leaking into the captured `Full command` extra when passed with shortcuts, special characters, or after `--`. [(#1237)](https://github.com/getsentry/sentry-symfony/pull/1237)
+- Lower `MessengerListener`'s priority on `WorkerMessageHandledEvent` and `WorkerMessageFailedEvent` to `-128` so failure-transport logs and scheduler closing check-ins stay inside the message's scope and runtime context. [(#1238)](https://github.com/getsentry/sentry-symfony/pull/1238)
+- Fix Messenger message scopes and runtime contexts remaining open when a message is skipped via `WorkerMessageReceivedEvent::shouldHandle(false)`. [(#1225)](https://github.com/getsentry/sentry-symfony/pull/1225)
+- Fix `trace_propagation_targets` matching for Symfony HttpClient requests with relative URLs by resolving `base_uri` before deciding whether to attach tracing headers. [(#1227)](https://github.com/getsentry/sentry-symfony/pull/1227)
+- Fix incoming traces dropping additional `baggage` headers when multiple `baggage` headers are sent on a request. [(#1226)](https://github.com/getsentry/sentry-symfony/pull/1226)
+- Fix cache tracing breaking deferred cache refreshes on pools configured with `early_expiration_message_bus`. [(#1224)](https://github.com/getsentry/sentry-symfony/pull/1224)
+- Fix HTTP client tracing consuming unbuffered error response bodies before the caller can read them. [(#1222)](https://github.com/getsentry/sentry-symfony/pull/1222)
+- Fix HTTP client tracing unnecessarily encoding the `json` request option when outgoing request body collection is disabled. [(#1221)](https://github.com/getsentry/sentry-symfony/pull/1221)
+
 ## 5.17.2
 
 The Sentry SDK team is happy to announce the immediate availability of Sentry Symfony SDK v5.17.2.
