@@ -181,12 +181,12 @@ abstract class SentryExtensionTest extends TestCase
                 [
                     'event' => WorkerMessageFailedEvent::class,
                     'method' => 'handleWorkerMessageFailedEvent',
-                    'priority' => 50,
+                    'priority' => -128,
                 ],
                 [
                     'event' => WorkerMessageHandledEvent::class,
                     'method' => 'handleWorkerMessageHandledEvent',
-                    'priority' => 50,
+                    'priority' => -128,
                 ],
                 [
                     'event' => WorkerMessageReceivedEvent::class,

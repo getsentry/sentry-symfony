@@ -80,8 +80,10 @@ services:
   Sentry\SentryBundle\EventListener\MessengerListener:
     arguments: ['@Sentry\State\HubInterface']
     tags:
-      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageFailedEvent', method: handleWorkerMessageFailedEvent, priority: 50 }
-      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageHandledEvent', method: handleWorkerMessageHandledEvent, priority: 50 }
+      # Run after DispatchSchedulerEventListener (priority 0) and SendFailedMessageToFailureTransportListener
+      # (priority -100) so closing check-ins and failure-transport logs stay inside the message's scope/context
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageFailedEvent', method: handleWorkerMessageFailedEvent, priority: -128 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageHandledEvent', method: handleWorkerMessageHandledEvent, priority: -128 }
       - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent', method: handleWorkerMessageReceivedEvent, priority: 50 }
       # Run before other WorkerRunningEvent listeners (e.g. DispatchPcntlSignalListener at 100) so a skipped message's scope/context is already closed
       - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerRunningEvent', method: handleWorkerRunningEvent, priority: 512 }
