@@ -39,6 +39,8 @@ Please refer to the PHP SDK [sentry-php/UPGRADE-5.0.md](https://github.com/getse
 
   The `Sentry\ClientInterface` service is still available if you need the client.
 
+- Delete any pre-warmed cache directories of non-debug environments (for example `rm -rf var/cache/prod`) after upgrading the packages and before running `bin/console cache:clear --env=prod` or `bin/console lint:container --env=prod`. A container compiled with 5.x still references the removed `Sentry\State\HubAdapter` class, so Symfony fails to boot the existing container with `Class "Sentry\State\HubAdapter" not found` until the stale cache directory is removed. Deployments that preserve `var/cache` across releases need to clear it as well.
+
 - `Sentry\State\Scope` is now an abstract class without setters. `\Sentry\configureScope()` was renamed to `\Sentry\configureIsolationScope()`, `\Sentry\withScope()` was removed in favor of `\Sentry\withIsolationScope()`, and both pass a `Sentry\State\IsolationScope` to their callback, so update those calls and their type declarations.
 
 - Messenger workers now default to `sentry.messenger.isolate_context_by_message: true`. Each message starts a new runtime context with the console command name and filtered command line. Users, tags and breadcrumbs set while handling a message stay with that message. The SDK flushes buffered logs and metrics when the message context ends.
