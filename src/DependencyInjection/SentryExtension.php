@@ -215,9 +215,11 @@ final class SentryExtension extends ConfigurableExtension
         }
 
         if (isset($options['class_serializers'])) {
+            /** @var array<string, string> $classSerializers */
+            $classSerializers = $options['class_serializers'];
             $options['class_serializers'] = array_map(static function (string $value): Reference {
                 return new Reference($value);
-            }, $options['class_serializers']);
+            }, $classSerializers);
         }
 
         if (\is_string($options['transport'] ?? null)) {
