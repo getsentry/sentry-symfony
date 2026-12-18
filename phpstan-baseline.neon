@@ -21,16 +21,11 @@ parameters:
 			path: src/DependencyInjection/SentryExtension.php
 
 		-
-			message: "#^Instanceof between Throwable and Symfony\\\\Component\\\\Messenger\\\\Exception\\\\DelayedMessageHandlingException will always evaluate to false\\.$#"
-			count: 1
-			path: src/EventListener/MessengerListener.php
-
-		-
 			message: "#^Instanceof between Throwable and Symfony\\\\Component\\\\Messenger\\\\Exception\\\\HandlerFailedException will always evaluate to false\\.$#"
 			count: 1
 			path: src/EventListener/MessengerListener.php
 
 		-
 			message: "#^Result of && is always false\\.$#"
-			count: 2
+			count: 1
 			path: src/EventListener/MessengerListener.php
