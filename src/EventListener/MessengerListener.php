@@ -179,7 +179,7 @@ final class MessengerListener
             $exception = $exception->getWrappedExceptions();
         } elseif ($exception instanceof HandlerFailedException && method_exists($exception, 'getNestedExceptions')) {
             $exception = $exception->getNestedExceptions();
-        } elseif ($exception instanceof DelayedMessageHandlingException && method_exists($exception, 'getExceptions')) {
+        } elseif ($exception instanceof DelayedMessageHandlingException && method_exists($exception, 'getExceptions')) { // @phpstan-ignore instanceof.alwaysFalse, booleanAnd.alwaysFalse (Symfony < 6.4 compatibility)
             $exception = $exception->getExceptions();
         }
 
