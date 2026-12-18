@@ -12,7 +12,7 @@ To upgrade from 5.x, pass `-W` so Composer can upgrade the locked `sentry/sentry
 composer require "sentry/sentry-symfony:^6.0" -W
 ```
 
-Please refer to the [UPGRADE-6.0.md](https://github.com/getsentry/sentry-symfony/blob/6.x/UPGRADE-6.0.md) guide for a complete list of breaking changes and how to migrate from 5.x.
+Please refer to the [UPGRADE-6.0.md](https://github.com/getsentry/sentry-symfony/blob/master/UPGRADE-6.0.md) guide for a complete list of breaking changes and how to migrate from 5.x.
 
 <details>
 <summary>Upgrading with an AI coding agent? Use this prompt.</summary>
@@ -115,7 +115,7 @@ placeholders are sent with the interpolated message.
 
 </details>
 
-If you are upgrading from `6.0.0-RC1`, the changes since the release candidate include all features and bug fixes from [5.18.0](https://github.com/getsentry/sentry-symfony/releases/tag/5.18.0) — lowering `MessengerListener`'s close priority to `-128` [(#1238)](https://github.com/getsentry/sentry-symfony/pull/1238), fixing console command argument/option filtering [(#1237)](https://github.com/getsentry/sentry-symfony/pull/1237), sending Scheduler `MonitorConfig` only on the opening check-in [(#1240)](https://github.com/getsentry/sentry-symfony/pull/1240), and adding `profiler_factory` and `http_enable_curl_share_handle` [(#1236)](https://github.com/getsentry/sentry-symfony/pull/1236) — as well as documenting clearing stale `var/cache` directories on upgrade [(#1239)](https://github.com/getsentry/sentry-symfony/pull/1239) and removing `minimum-stability: dev` from `composer.json` [(#1243)](https://github.com/getsentry/sentry-symfony/pull/1243).
+If you are upgrading from `6.0.0-RC1`, the changes since the release candidate include all features and bug fixes from [5.18.0](https://github.com/getsentry/sentry-symfony/releases/tag/5.18.0) — lowering `MessengerListener`'s close priority to `-128` [(#1238)](https://github.com/getsentry/sentry-symfony/pull/1238), fixing console command argument/option filtering [(#1237)](https://github.com/getsentry/sentry-symfony/pull/1237), sending Scheduler `MonitorConfig` only on the opening check-in [(#1240)](https://github.com/getsentry/sentry-symfony/pull/1240), and adding `profiler_factory` and `http_enable_curl_share_handle` [(#1236)](https://github.com/getsentry/sentry-symfony/pull/1236) — as well as allowing `before-send-metric` in the XML schema [(#1245)](https://github.com/getsentry/sentry-symfony/pull/1245), documenting clearing stale `var/cache` directories on upgrade [(#1239)](https://github.com/getsentry/sentry-symfony/pull/1239), and removing `minimum-stability: dev` from `composer.json` [(#1243)](https://github.com/getsentry/sentry-symfony/pull/1243).
 
 ### Breaking Changes
 
@@ -191,6 +191,7 @@ If you are upgrading from `6.0.0-RC1`, the changes since the release candidate i
 - Includes all bug fixes released in [5.18.0](https://github.com/getsentry/sentry-symfony/releases/tag/5.18.0).
 - Preserve iterable HTTP header values in the traced HTTP client. [(#1219)](https://github.com/getsentry/sentry-symfony/pull/1219)
 - Send Scheduler `MonitorConfig` only on the opening check-in. [(#1240)](https://github.com/getsentry/sentry-symfony/pull/1240)
+- Allow `before-send-metric` in the XML configuration schema (`sentry-1.0.xsd`). [(#1245)](https://github.com/getsentry/sentry-symfony/pull/1245)
 
 ### Misc
 
