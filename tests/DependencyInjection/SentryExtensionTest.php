@@ -37,7 +37,7 @@ use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Serializer\ConsoleInputSerializer;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
-use Sentry\SentryBundle\Tracing\Messenger\TraceStampListener;
+use Sentry\SentryBundle\Tracing\Messenger\TracingMiddleware;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
 use Symfony\Bundle\TwigBundle\TwigBundle;
@@ -205,7 +205,7 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertFalse($definition->getArgument(2));
         $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(3));
         $this->assertFalse($definition->getArgument(4));
-        $this->assertFalse($container->hasDefinition(TraceStampListener::class));
+        $this->assertFalse($container->hasDefinition(TracingMiddleware::class));
     }
 
     public function testMessengerListenerTracesMessagesWhenMessengerTracingIsEnabled(): void
@@ -219,9 +219,9 @@ abstract class SentryExtensionTest extends TestCase
 
         $this->assertTrue($container->getDefinition(MessengerListener::class)->getArgument(4));
 
-        $traceStampListener = $container->getDefinition(TraceStampListener::class);
-        $this->assertTrue($traceStampListener->getArgument(1));
-        $this->assertEquals(new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE), $traceStampListener->getArgument(2));
+        $middleware = $container->getDefinition(TracingMiddleware::class);
+        $this->assertTrue($middleware->getArgument(1));
+        $this->assertEquals(new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE), $middleware->getArgument(2));
         $this->assertSame([
             'kernel.event_listener' => [
                 [
@@ -229,7 +229,7 @@ abstract class SentryExtensionTest extends TestCase
                     'method' => 'handleSendMessageToTransportsEvent',
                 ],
             ],
-        ], $traceStampListener->getTags());
+        ], $middleware->getTags());
     }
 
     public function testMessengerTracingCannotBeEnabledWithoutTheMessengerIntegration(): void

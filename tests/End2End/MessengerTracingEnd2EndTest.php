@@ -10,6 +10,7 @@ use Sentry\SentryBundle\Tests\End2End\App\KernelWithMessengerTracing;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithMessengerTracingSharedContext;
 use Sentry\SentryBundle\Tests\End2End\App\Messenger\StaticInMemoryTransport;
 use Sentry\SentryBundle\Tests\End2End\App\Messenger\SucceedingMessage;
+use Sentry\Tracing\Span;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -50,7 +51,7 @@ final class MessengerTracingEnd2EndTest extends WebTestCase
         StubTransport::$events = [];
     }
 
-    public function testWorkerContinuesTheTraceOfTheRequestThatDispatchedTheMessage(): void
+    public function testWorkerContinuesTheTraceOfThePublishSpanOfTheRequest(): void
     {
         $client = static::createClient(['debug' => false]);
         $client->request('GET', '/dispatch-unrecoverable-message');
@@ -66,8 +67,14 @@ final class MessengerTracingEnd2EndTest extends WebTestCase
         $messageTrace = $messageTransaction->getContexts()['trace'];
         $errorTrace = $error->getContexts()['trace'];
 
+        $publishSpans = array_values(array_filter($requestTransaction->getSpans(), static function (Span $span): bool {
+            return 'queue.publish' === $span->getOp();
+        }));
+        $this->assertCount(1, $publishSpans);
+        $this->assertSame('async', $publishSpans[0]->getData()['messaging.destination.name'] ?? null);
+
         $this->assertSame($requestTrace['trace_id'], $messageTrace['trace_id']);
-        $this->assertSame($requestTrace['span_id'], $messageTrace['parent_span_id']);
+        $this->assertSame((string) $publishSpans[0]->getSpanId(), $messageTrace['parent_span_id']);
         $this->assertSame('internal_error', $messageTrace['status']);
         $this->assertIsArray($messageTrace['data']);
         $this->assertSame('async', $messageTrace['data']['messaging.destination.name']);
@@ -87,7 +94,7 @@ final class MessengerTracingEnd2EndTest extends WebTestCase
         $messageTrace = $this->findEvent(EventType::transaction(), 'queue.process')->getContexts()['trace'];
 
         $this->assertSame($requestTransaction->getContexts()['trace']['trace_id'], $messageTrace['trace_id']);
-        $this->assertSame($requestTransaction->getContexts()['trace']['span_id'], $messageTrace['parent_span_id']);
+        $this->assertSame((string) $this->getPublishSpan($requestTransaction)->getSpanId(), $messageTrace['parent_span_id']);
         $this->assertSame('ok', $messageTrace['status']);
         $this->assertSame([], $this->findEvents(EventType::event(), null));
     }
@@ -109,7 +116,7 @@ final class MessengerTracingEnd2EndTest extends WebTestCase
             $messageTrace = $messageTransactions[$index]->getContexts()['trace'];
 
             $this->assertSame($requestTransaction->getContexts()['trace']['trace_id'], $messageTrace['trace_id']);
-            $this->assertSame($requestTransaction->getContexts()['trace']['span_id'], $messageTrace['parent_span_id']);
+            $this->assertSame((string) $this->getPublishSpan($requestTransaction)->getSpanId(), $messageTrace['parent_span_id']);
             $this->assertSame('ok', $messageTrace['status']);
         }
 
@@ -135,6 +142,17 @@ final class MessengerTracingEnd2EndTest extends WebTestCase
         $commandTester = new CommandTester((new Application($kernel))->find('messenger:consume'));
         $commandTester->execute(['receivers' => ['async'], '--limit' => $limit, '--time-limit' => 1]);
         $this->assertSame(0, $commandTester->getStatusCode());
+    }
+
+    private function getPublishSpan(Event $transaction): Span
+    {
+        $publishSpans = array_values(array_filter($transaction->getSpans(), static function (Span $span): bool {
+            return 'queue.publish' === $span->getOp();
+        }));
+
+        $this->assertCount(1, $publishSpans);
+
+        return $publishSpans[0];
     }
 
     private function findEvent(EventType $type, ?string $op): Event

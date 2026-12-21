@@ -29,7 +29,7 @@ use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
-use Sentry\SentryBundle\Tracing\Messenger\TraceStampListener;
+use Sentry\SentryBundle\Tracing\Messenger\TracingMiddleware;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
 use Symfony\Bundle\TwigBundle\TwigBundle;
@@ -363,10 +363,10 @@ final class SentryExtension extends ConfigurableExtension
             return;
         }
 
-        // The tracing `enabled` node can be an env var, which is resolved when the listeners run
+        // The tracing `enabled` node can be an env var, which is resolved when the listener and the middleware run
         $container->getDefinition(MessengerListener::class)->setArgument(4, $config['enabled']);
 
-        $container->register(TraceStampListener::class, TraceStampListener::class)
+        $container->register(TracingMiddleware::class, TracingMiddleware::class)
             ->setArguments([
                 new Reference(Sentry::class),
                 $config['enabled'],
