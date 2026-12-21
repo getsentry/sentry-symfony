@@ -26,6 +26,7 @@ use Sentry\SentryBundle\EventListener\RuntimeContextListener;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\EventListener\SubRequestListener;
 use Sentry\SentryBundle\EventListener\TracingConsoleListener;
+use Sentry\SentryBundle\EventListener\TracingMessengerListener;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
 use Sentry\SentryBundle\Integration\IntegrationConfigurator;
@@ -738,19 +739,26 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertFalse($container->hasDefinition(TracingRequestListener::class));
         $this->assertFalse($container->hasDefinition(TracingSubRequestListener::class));
         $this->assertFalse($container->hasDefinition(TracingConsoleListener::class));
+        $this->assertFalse($container->hasDefinition(TracingMessengerListener::class));
         $this->assertFalse($container->hasDefinition(TracingDriverMiddleware::class));
         $this->assertFalse($container->hasDefinition(ConnectionConfigurator::class));
         $this->assertFalse($container->hasDefinition(TwigTracingExtension::class));
         $this->assertFalse($container->hasDefinition(TraceableHttpClient::class));
         $this->assertFalse($container->getParameter('sentry.tracing.enabled'));
+        $this->assertFalse($container->getParameter('sentry.tracing.messenger.enabled'));
         $this->assertEmpty($container->getParameter('sentry.tracing.dbal.connections'));
     }
 
     public function testTracingListenersResolveTheEnabledEnvVarAtRuntime(): void
     {
         $container = $this->createContainerFromFixture('tracing_enabled_env_var');
+        $listeners = [TracingRequestListener::class, TracingSubRequestListener::class, TracingConsoleListener::class];
 
-        foreach ([TracingRequestListener::class, TracingSubRequestListener::class, TracingConsoleListener::class] as $listener) {
+        if (interface_exists(MessageBusInterface::class)) {
+            $listeners[] = TracingMessengerListener::class;
+        }
+
+        foreach ($listeners as $listener) {
             $this->assertTrue($container->hasDefinition($listener));
             $this->assertFalse($container->resolveEnvPlaceholders($container->getDefinition($listener)->getArgument('$enabled'), true));
         }
@@ -814,6 +822,27 @@ abstract class SentryExtensionTest extends TestCase
         $container = $this->createContainerFromFixture('http_client_tracing_enabled');
 
         $this->assertTrue($container->getParameter('sentry.tracing.http_client.enabled'));
+    }
+
+    public function testMessengerTracingListenerIsConfiguredWhenMessengerTracingIsEnabled(): void
+    {
+        if (!interface_exists(MessageBusInterface::class)) {
+            $this->expectException(\LogicException::class);
+            $this->expectExceptionMessage('Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
+        }
+
+        $container = $this->createContainerFromFixture('messenger_tracing_enabled');
+
+        $this->assertTrue($container->getParameter('sentry.tracing.messenger.enabled'));
+        $this->assertTrue($container->hasDefinition(TracingMessengerListener::class));
+    }
+
+    public function testMessengerTracingListenerIsRemovedWhenMessengerTracingIsDisabled(): void
+    {
+        $container = $this->createContainerFromFixture('full');
+
+        $this->assertFalse($container->getParameter('sentry.tracing.messenger.enabled'));
+        $this->assertFalse($container->hasDefinition(TracingMessengerListener::class));
     }
 
     public function testTwigTracingExtensionIsRemovedWhenTwigTracingIsDisabled(): void
