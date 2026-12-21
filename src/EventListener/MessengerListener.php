@@ -12,6 +12,10 @@ use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
 use Sentry\Tracing\PropagationContext;
+use Sentry\Tracing\Span;
+use Sentry\Tracing\SpanStatus;
+use Sentry\Tracing\Transaction;
+use Sentry\Tracing\TransactionSource;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -21,6 +25,8 @@ use Symfony\Component\Messenger\Exception\DelayedMessageHandlingException;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Exception\WrappedExceptionsInterface;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
+use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
+use Symfony\Component\Messenger\Stamp\TransportMessageIdStamp;
 
 final class MessengerListener
 {
@@ -61,21 +67,21 @@ final class MessengerListener
     private $ownsActiveContext = false;
 
     /**
-     * @var bool Whether to continue the trace of the dispatching code while each message is handled
+     * @var bool Whether to continue the trace of the dispatching code and record a transaction for each handled message
      */
     private $traceMessages;
 
     /**
-     * The traces of the messages that are being handled, by the object ID of their message.
+     * The transactions of the messages that are being handled, by the object ID of their message.
      *
-     * @var array<int, array{propagationContext: PropagationContext, previousPropagationContext: PropagationContext}>
+     * @var array<int, array{transaction: Transaction, previousSpan: Span|null, previousPropagationContext: PropagationContext}>
      */
-    private $messageTraces = [];
+    private $messageTransactions = [];
 
     /**
      * @param bool $captureSoftFails        Whether to capture errors thrown while processing a message that will be retried
      * @param bool $isolateContextByMessage Whether messages should have isolated runtime contexts
-     * @param bool $traceMessages           Whether to continue the trace of the dispatching code while each message is handled
+     * @param bool $traceMessages           Whether to continue the trace of the dispatching code and record a transaction for each handled message
      */
     public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null, bool $traceMessages = false)
     {
@@ -105,11 +111,11 @@ final class MessengerListener
             $this->sentry->withIsolationScope(function (IsolationScope $scope) use ($event): void {
                 $envelope = $event->getEnvelope();
                 $exception = $event->getThrowable();
-                $messageTrace = $this->messageTraces[spl_object_id($envelope->getMessage())] ?? null;
+                $messageTransaction = $this->messageTransactions[spl_object_id($envelope->getMessage())] ?? null;
 
-                // With batch handlers, the trace of another message can be the active one
-                if (null !== $messageTrace) {
-                    $scope->setPropagationContext($messageTrace['propagationContext']);
+                // With batch handlers, the transaction of another message can be the active span
+                if (null !== $messageTransaction) {
+                    $scope->setSpan($messageTransaction['transaction']);
                 }
 
                 $scope->setTag('messenger.receiver_name', $event->getReceiverName());
@@ -125,7 +131,7 @@ final class MessengerListener
                 $this->captureException($exception, $event->willRetry());
             });
         } finally {
-            $this->finishMessageHandling($event->getEnvelope(), $shouldFlushClient);
+            $this->finishMessageHandling($event->getEnvelope(), $shouldFlushClient, SpanStatus::internalError());
         }
     }
 
@@ -136,7 +142,7 @@ final class MessengerListener
      */
     public function handleWorkerMessageHandledEvent(WorkerMessageHandledEvent $event): void
     {
-        $this->finishMessageHandling($event->getEnvelope(), true);
+        $this->finishMessageHandling($event->getEnvelope(), true, SpanStatus::ok());
     }
 
     /**
@@ -155,7 +161,7 @@ final class MessengerListener
         }
 
         if ($this->traceMessages) {
-            $this->continueMessageTrace($event->getEnvelope());
+            $this->startMessageTransaction($event);
         }
     }
 
@@ -175,7 +181,7 @@ final class MessengerListener
         $this->receivedEvent = null;
 
         if (!$receivedEvent->shouldHandle()) {
-            $this->endMessageTrace($receivedEvent->getEnvelope());
+            $this->endMessageTransaction($receivedEvent->getEnvelope(), null);
             $this->closeMessageScope();
         }
     }
@@ -235,56 +241,107 @@ final class MessengerListener
     }
 
     /**
-     * Continues the trace of the code that dispatched the message, or starts a new one when the message has none.
+     * Starts a transaction for the message that continues the trace of the code that dispatched it.
      */
-    private function continueMessageTrace(Envelope $envelope): void
+    private function startMessageTransaction(WorkerMessageReceivedEvent $event): void
     {
+        $envelope = $event->getEnvelope();
+        $previousSpan = $this->sentry->getSpan();
         $previousPropagationContext = $this->sentry->getIsolationScope()->getPropagationContext();
 
         /** @var SentryTraceStamp|null $traceStamp */
         $traceStamp = $envelope->last(SentryTraceStamp::class);
 
-        $this->sentry->continueTrace(
+        $context = $this->sentry->continueTrace(
             null !== $traceStamp ? $traceStamp->getSentryTrace() : '',
             null !== $traceStamp ? $traceStamp->getBaggage() : ''
         );
 
-        $this->messageTraces[spl_object_id($envelope->getMessage())] = [
-            'propagationContext' => $this->sentry->getIsolationScope()->getPropagationContext(),
+        $data = [
+            'messaging.system' => 'symfony',
+            'messaging.destination.name' => $event->getReceiverName(),
+        ];
+
+        /** @var TransportMessageIdStamp|null $transportMessageIdStamp */
+        $transportMessageIdStamp = $envelope->last(TransportMessageIdStamp::class);
+
+        $messageId = null !== $transportMessageIdStamp ? $transportMessageIdStamp->getId() : null;
+
+        if (\is_string($messageId) || \is_int($messageId)) {
+            $data['messaging.message.id'] = (string) $messageId;
+        }
+
+        /** @var RedeliveryStamp|null $redeliveryStamp */
+        $redeliveryStamp = $envelope->last(RedeliveryStamp::class);
+        $data['messaging.message.retry.count'] = null !== $redeliveryStamp ? $redeliveryStamp->getRetryCount() : 0;
+
+        // A redelivered message was published before its earlier attempts and retry delays
+        if (null === $redeliveryStamp && null !== $traceStamp && null !== $traceStamp->getPublishedAt()) {
+            $data['messaging.message.receive.latency'] = max(0, (int) round((microtime(true) - $traceStamp->getPublishedAt()) * 1000));
+        }
+
+        $context->setOp('queue.process');
+        $context->setOrigin('auto.queue');
+        $context->setName(\get_class($envelope->getMessage()));
+        $context->setSource(TransactionSource::task());
+        $context->setData($data);
+
+        $transaction = $this->sentry->startTransaction($context);
+        $this->sentry->setSpan($transaction);
+
+        $this->messageTransactions[spl_object_id($envelope->getMessage())] = [
+            'transaction' => $transaction,
+            'previousSpan' => $previousSpan,
             'previousPropagationContext' => $previousPropagationContext,
         ];
     }
 
-    private function endMessageTrace(Envelope $envelope): void
+    /**
+     * Finishes the transaction of the message with the given status, or without sending it when the status is null.
+     */
+    private function endMessageTransaction(Envelope $envelope, ?SpanStatus $status): void
     {
         $id = spl_object_id($envelope->getMessage());
 
-        if (!isset($this->messageTraces[$id])) {
+        if (!isset($this->messageTransactions[$id])) {
             return;
         }
 
-        $messageTrace = $this->messageTraces[$id];
-        unset($this->messageTraces[$id]);
+        $messageTransaction = $this->messageTransactions[$id];
+        unset($this->messageTransactions[$id]);
+
+        $transaction = $messageTransaction['transaction'];
+
+        if (null !== $status) {
+            $transaction->setStatus($status);
+        } else {
+            // Finish the discarded transaction without sending it, so the profiler releases it
+            $transaction->setSampled(false);
+        }
+
+        $transaction->finish();
 
         // Without an isolated scope for the message, the trace of the message would leak into the next one
-        if ($messageTrace['propagationContext'] === $this->sentry->getIsolationScope()->getPropagationContext()) {
-            $this->sentry->getIsolationScope()->setPropagationContext($messageTrace['previousPropagationContext']);
+        if ($transaction === $this->sentry->getSpan()) {
+            $this->sentry->setSpan($messageTransaction['previousSpan']);
+            $this->sentry->getIsolationScope()->setPropagationContext($messageTransaction['previousPropagationContext']);
 
             return;
         }
 
-        // Batch handlers acknowledge messages out of order. A message received after this one must not restore its trace.
-        foreach ($this->messageTraces as $otherId => $otherMessageTrace) {
-            if ($messageTrace['propagationContext'] === $otherMessageTrace['previousPropagationContext']) {
-                $this->messageTraces[$otherId]['previousPropagationContext'] = $messageTrace['previousPropagationContext'];
+        // Batch handlers acknowledge messages out of order. A message received after this one must not restore its finished transaction.
+        foreach ($this->messageTransactions as $otherId => $otherMessageTransaction) {
+            if ($transaction === $otherMessageTransaction['previousSpan']) {
+                $this->messageTransactions[$otherId]['previousSpan'] = $messageTransaction['previousSpan'];
+                $this->messageTransactions[$otherId]['previousPropagationContext'] = $messageTransaction['previousPropagationContext'];
             }
         }
     }
 
-    private function finishMessageHandling(Envelope $envelope, bool $shouldFlushClient): void
+    private function finishMessageHandling(Envelope $envelope, bool $shouldFlushClient, SpanStatus $status): void
     {
         $this->receivedEvent = null;
-        $this->endMessageTrace($envelope);
+        $this->endMessageTransaction($envelope, $status);
         $this->closeMessageScope();
 
         if (!$this->isolateContextByMessage && $shouldFlushClient) {

@@ -431,7 +431,7 @@ final class Configuration implements ConfigurationInterface
                             ->{class_exists(HttpClient::class) ? 'canBeDisabled' : 'canBeEnabled'}()
                         ->end()
                         ->arrayNode('messenger')
-                            ->info('Continues the trace of the dispatching code in the worker that handles the message. Requires the Messenger integration.')
+                            ->info('Continues the trace of the dispatching code in the worker and records a transaction for each handled message. Requires the Messenger integration.')
                             ->canBeEnabled()
                         ->end()
                         ->arrayNode('console')

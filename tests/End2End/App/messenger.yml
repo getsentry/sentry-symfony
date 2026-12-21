@@ -11,6 +11,11 @@ services:
     tags:
       - { name: messenger.message_handler }
 
+  Sentry\SentryBundle\Tests\End2End\App\Messenger\SucceedingMessageHandler:
+    class: \Sentry\SentryBundle\Tests\End2End\App\Messenger\SucceedingMessageHandler
+    tags:
+      - { name: messenger.message_handler }
+
   Sentry\SentryBundle\Tests\End2End\App\Controller\MessengerController:
     autowire: true
     tags:
