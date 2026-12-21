@@ -378,6 +378,31 @@ class End2EndTest extends WebTestCase
         $this->assertArrayNotHasKey('skipped_message', StubTransport::$events[0]->getTags());
     }
 
+    public function testMessengerPropagatesTraceFromHttpRequestToConsumedMessage(): void
+    {
+        $this->skipIfMessengerIsMissing();
+
+        $incomingTraceId = '566e3688a61d4bc888951642d6f14a19';
+        $incomingParentSpanId = '566e3688a61d4bc8';
+
+        $client = static::createClient(['debug' => false]);
+        $client->request('GET', '/dispatch-unrecoverable-message', [], [], [
+            'HTTP_SENTRY_TRACE' => $incomingTraceId . '-' . $incomingParentSpanId . '-1',
+            'HTTP_BAGGAGE' => 'sentry-trace_id=' . $incomingTraceId . ',sentry-public_key=public',
+        ]);
+
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+
+        $this->consumeMessages($client->getKernel());
+
+        $errorEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return [] !== $event->getExceptions();
+        }));
+
+        $this->assertCount(1, $errorEvents);
+        $this->assertSame($incomingTraceId, $errorEvents[0]->getContexts()['trace']['trace_id'] ?? null);
+    }
+
     private function consumeMessages(KernelInterface $kernel, int $limit = 1): void
     {
         $application = new Application($kernel);

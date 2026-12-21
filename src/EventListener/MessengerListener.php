@@ -7,9 +7,12 @@ namespace Sentry\SentryBundle\EventListener;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\ExceptionMechanism;
+use Sentry\SentryBundle\Messenger\SentryTraceStamp;
 use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
+use Sentry\Tracing\PropagationContext;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -18,6 +21,9 @@ use Symfony\Component\Messenger\Exception\DelayedMessageHandlingException;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\Exception\WrappedExceptionsInterface;
 use Symfony\Component\Messenger\Stamp\BusNameStamp;
+use Symfony\Component\Messenger\Transport\Sync\SyncTransport;
+
+use function Sentry\continueTrace;
 
 final class MessengerListener
 {
@@ -67,6 +73,29 @@ final class MessengerListener
         $this->captureSoftFails = $captureSoftFails;
         $this->isolateContextByMessage = $isolateContextByMessage;
         $this->consoleListener = $consoleListener;
+    }
+
+    /**
+     * Attaches the current Sentry trace propagation headers to messages sent to async transports.
+     */
+    public function handleSendMessageToTransportsEvent(SendMessageToTransportsEvent $event): void
+    {
+        if (!$this->hasAsyncSenders($event)) {
+            return;
+        }
+
+        $sentryTrace = $this->sentry->getTraceparent();
+        $baggage = $this->sentry->getBaggage();
+
+        if ('' === $sentryTrace && '' === $baggage) {
+            return;
+        }
+
+        $event->setEnvelope(
+            $event->getEnvelope()
+                ->withoutAll(SentryTraceStamp::class)
+                ->with(new SentryTraceStamp($sentryTrace, $baggage))
+        );
     }
 
     /**
@@ -121,7 +150,12 @@ final class MessengerListener
      */
     public function handleWorkerMessageReceivedEvent(WorkerMessageReceivedEvent $event): void
     {
+        /** @var SentryTraceStamp|null $traceStamp */
+        $traceStamp = $event->getEnvelope()->last(SentryTraceStamp::class);
+
         if (!$this->isolateContextByMessage) {
+            $this->continueMessageTrace($traceStamp, true);
+
             return;
         }
 
@@ -136,12 +170,16 @@ final class MessengerListener
                 $this->consoleListener->applyCommandContext($scope);
             }
 
+            $this->continueMessageTrace($traceStamp, false);
+
             return;
         }
 
         // startContext() reuses an active context. Push a copy of its isolation scope so the message data does not leak into it.
         $this->sentry->pushIsolationScope();
         ++$this->pushedScopes;
+        SentrySdk::getIsolationScope()->setSpan(null);
+        $this->continueMessageTrace($traceStamp, true);
     }
 
     /**
@@ -227,5 +265,33 @@ final class MessengerListener
     private function flushClient(): void
     {
         $this->sentry->getClient()->flush();
+    }
+
+    private function continueMessageTrace(?SentryTraceStamp $traceStamp, bool $resetWhenMissing): void
+    {
+        if (null !== $traceStamp) {
+            continueTrace($traceStamp->getSentryTrace(), $traceStamp->getBaggage());
+
+            return;
+        }
+
+        if ($resetWhenMissing) {
+            SentrySdk::getIsolationScope()->setPropagationContext(PropagationContext::fromDefaults());
+        }
+    }
+
+    private function hasAsyncSenders(SendMessageToTransportsEvent $event): bool
+    {
+        if (!method_exists($event, 'getSenders')) {
+            return true;
+        }
+
+        foreach ($event->getSenders() as $sender) {
+            if (!$sender instanceof SyncTransport) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
