@@ -1,0 +1,6 @@
+sentry:
+    messenger:
+        enabled: false
+    tracing:
+        messenger:
+            enabled: true

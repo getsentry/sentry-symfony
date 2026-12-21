@@ -37,6 +37,7 @@ use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Serializer\ConsoleInputSerializer;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
+use Sentry\SentryBundle\Tracing\Messenger\TraceStampListener;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
 use Symfony\Bundle\TwigBundle\TwigBundle;
@@ -203,6 +204,42 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertFalse($definition->getArgument(1));
         $this->assertFalse($definition->getArgument(2));
         $this->assertEquals(new Reference(ConsoleListener::class), $definition->getArgument(3));
+        $this->assertFalse($definition->getArgument(4));
+        $this->assertFalse($container->hasDefinition(TraceStampListener::class));
+    }
+
+    public function testMessengerListenerTracesMessagesWhenMessengerTracingIsEnabled(): void
+    {
+        if (!interface_exists(MessageBusInterface::class)) {
+            $this->expectException(\LogicException::class);
+            $this->expectExceptionMessage('Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
+        }
+
+        $container = $this->createContainerFromFixture('messenger_tracing_enabled');
+
+        $this->assertTrue($container->getDefinition(MessengerListener::class)->getArgument(4));
+
+        $traceStampListener = $container->getDefinition(TraceStampListener::class);
+        $this->assertTrue($traceStampListener->getArgument(1));
+        $this->assertEquals(new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE), $traceStampListener->getArgument(2));
+        $this->assertSame([
+            'kernel.event_listener' => [
+                [
+                    'event' => SendMessageToTransportsEvent::class,
+                    'method' => 'handleSendMessageToTransportsEvent',
+                ],
+            ],
+        ], $traceStampListener->getTags());
+    }
+
+    public function testMessengerTracingCannotBeEnabledWithoutTheMessengerIntegration(): void
+    {
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage(interface_exists(MessageBusInterface::class)
+            ? 'Messenger tracing support cannot be enabled because the Messenger integration is disabled. Enable the "sentry.messenger" option.'
+            : 'Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
+
+        $this->createContainerFromFixture('messenger_tracing_enabled_messenger_disabled');
     }
 
     public function testMessengerListenerIsRemovedWhenDisabled(): void

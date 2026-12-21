@@ -6,14 +6,20 @@ namespace Sentry\SentryBundle\Tests\EventListener;
 
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Sentry\ClientBuilder;
 use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\EventType;
 use Sentry\SentryBundle\EventListener\MessengerListener;
+use Sentry\SentryBundle\Messenger\SentryTraceStamp;
 use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
 use Sentry\State\GlobalScope;
 use Sentry\State\IsolationScope;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -516,6 +522,160 @@ final class MessengerListenerTest extends TestCase
         $listener->handleWorkerMessageFailedEvent($event);
 
         $this->assertSame($globalContext, SentrySdk::getCurrentRuntimeContext());
+    }
+
+    /**
+     * @testWith [true]
+     *           [false]
+     */
+    public function testHandledMessageContinuesTheTraceOfTheDispatcher(bool $isolateContextByMessage): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $this->initSdkWithTracing();
+        $sentry = new Sentry();
+        $globalTraceId = (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId();
+        $listener = new MessengerListener($sentry, true, $isolateContextByMessage, null, true);
+        $envelope = Envelope::wrap((object) [], [
+            new SentryTraceStamp('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', 'sentry-trace_id=566e3688a61d4bc888951642d6f14a19,sentry-public_key=public,sentry-sample_rate=1'),
+        ]);
+
+        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'async'));
+
+        $propagationContext = $sentry->getIsolationScope()->getPropagationContext();
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', (string) $propagationContext->getTraceId());
+        $this->assertSame('566e3688a61d4bc8', (string) $propagationContext->getParentSpanId());
+
+        $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($envelope, 'async'));
+
+        $this->assertSame($globalTraceId, (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId());
+    }
+
+    public function testMessageWithoutTraceStartsANewTrace(): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $this->initSdkWithTracing();
+        $sentry = new Sentry();
+        $globalTraceId = (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId();
+        $listener = new MessengerListener($sentry, true, false, null, true);
+
+        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent(Envelope::wrap((object) []), 'async'));
+
+        $propagationContext = $sentry->getIsolationScope()->getPropagationContext();
+        $this->assertNotSame($globalTraceId, (string) $propagationContext->getTraceId());
+        $this->assertNull($propagationContext->getParentSpanId());
+    }
+
+    public function testFailedMessageCapturesTheErrorInTheTraceOfTheDispatcher(): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $transport = $this->initSdkWithTracing();
+        $listener = new MessengerListener(new Sentry(), true, true, null, true);
+        $envelope = Envelope::wrap((object) [], [
+            new SentryTraceStamp('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', ''),
+        ]);
+
+        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($envelope, 'async'));
+        $listener->handleWorkerMessageFailedEvent($this->getMessageFailedEvent($envelope, 'async', new \Exception('boom'), false));
+
+        $this->assertCount(1, $transport->events);
+        $this->assertSame(EventType::event(), $transport->events[0]->getType());
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $transport->events[0]->getContexts()['trace']['trace_id']);
+        $this->assertSame('566e3688a61d4bc8', $transport->events[0]->getContexts()['trace']['parent_span_id']);
+    }
+
+    /**
+     * @testWith [true]
+     *           [false]
+     */
+    public function testBatchedMessagesAcknowledgedOutOfOrderKeepTheirOwnTrace(bool $isolateContextByMessage): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $transport = $this->initSdkWithTracing();
+        $sentry = new Sentry();
+        $globalTraceId = (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId();
+        $listener = new MessengerListener($sentry, true, $isolateContextByMessage, null, true);
+        $worker = new Worker([], $this->createMock(MessageBusInterface::class));
+        $firstEnvelope = Envelope::wrap((object) [], [new SentryTraceStamp('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', '')]);
+        $secondEnvelope = Envelope::wrap((object) [], [new SentryTraceStamp('a61d4bc888951642d6f14a19566e3688-a61d4bc8566e3688-1', '')]);
+
+        // A batch handler acknowledges the first message only after the second one was received
+        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($firstEnvelope, 'async'));
+        $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
+        $listener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent($secondEnvelope, 'async'));
+        $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
+        $listener->handleWorkerMessageFailedEvent($this->getMessageFailedEvent($firstEnvelope, 'async', new \Exception('boom'), false));
+        $listener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent($secondEnvelope, 'async'));
+
+        $this->assertSame($globalTraceId, (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId());
+        $this->assertCount(1, $transport->events);
+        $this->assertSame('566e3688a61d4bc888951642d6f14a19', $transport->events[0]->getContexts()['trace']['trace_id']);
+    }
+
+    public function testSkippedMessageRestoresTheTrace(): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $this->initSdkWithTracing();
+        $sentry = new Sentry();
+        $globalTraceId = (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId();
+        $listener = new MessengerListener($sentry, true, false, null, true);
+        $worker = new Worker([], $this->createMock(MessageBusInterface::class));
+        $event = new WorkerMessageReceivedEvent(Envelope::wrap((object) [], [
+            new SentryTraceStamp('566e3688a61d4bc888951642d6f14a19-566e3688a61d4bc8-1', ''),
+        ]), 'async');
+
+        $listener->handleWorkerMessageReceivedEvent($event);
+        $event->shouldHandle(false);
+        $listener->handleWorkerRunningEvent(new WorkerRunningEvent($worker, false));
+
+        $this->assertSame($globalTraceId, (string) $sentry->getIsolationScope()->getPropagationContext()->getTraceId());
+    }
+
+    /**
+     * @return TransportInterface&object{events: list<Event>}
+     */
+    private function initSdkWithTracing(): TransportInterface
+    {
+        $transport = new class implements TransportInterface {
+            /**
+             * @var list<Event>
+             */
+            public $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+
+        SentrySdk::init(ClientBuilder::create([
+            'dsn' => 'https://public@example.invalid/1',
+            'default_integrations' => false,
+            'traces_sample_rate' => 1.0,
+        ])->setTransport($transport)->getClient());
+
+        return $transport;
     }
 
     private function getMessageFailedEvent(Envelope $envelope, string $receiverName, \Throwable $error, bool $retry): WorkerMessageFailedEvent

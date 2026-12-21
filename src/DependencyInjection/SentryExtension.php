@@ -29,17 +29,21 @@ use Sentry\SentryBundle\Sentry;
 use Sentry\SentryBundle\SentryBundle;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\ConnectionConfigurator;
 use Sentry\SentryBundle\Tracing\Doctrine\DBAL\TracingDriverMiddleware;
+use Sentry\SentryBundle\Tracing\Messenger\TraceStampListener;
 use Sentry\SentryBundle\Tracing\Twig\TwigTracingExtension;
 use Sentry\Serializer\RepresentationSerializer;
 use Symfony\Bundle\TwigBundle\TwigBundle;
 use Symfony\Component\Cache\CacheItem;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Loader;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpKernel\DependencyInjection\ConfigurableExtension;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
@@ -104,6 +108,7 @@ final class SentryExtension extends ConfigurableExtension
         $this->registerTwigTracingConfiguration($container, $tracingConfig);
         $this->registerCacheTracingConfiguration($container, $tracingConfig);
         $this->registerHttpClientTracingConfiguration($container, $tracingConfig);
+        $this->registerMessengerTracingConfiguration($container, $tracingConfig);
 
         if (!interface_exists(TokenStorageInterface::class)) {
             $container->removeDefinition(LoginListener::class);
@@ -328,6 +333,46 @@ final class SentryExtension extends ConfigurableExtension
             ->setArgument(1, $config['capture_soft_fails'])
             ->setArgument(2, $config['isolate_context_by_message'])
             ->setArgument(3, new Reference(ConsoleListener::class));
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function registerMessengerTracingConfiguration(ContainerBuilder $container, array $config): void
+    {
+        /** @var array{enabled: bool} $messengerConfig */
+        $messengerConfig = $config['messenger'];
+        $isConfigEnabled = $this->isConfigEnabled($container, $config)
+            && $this->isConfigEnabled($container, $messengerConfig);
+
+        if ($isConfigEnabled && !interface_exists(MessageBusInterface::class)) {
+            throw new \LogicException('Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
+        }
+
+        if (!$container->hasDefinition(MessengerListener::class)) {
+            if ($isConfigEnabled) {
+                throw new \LogicException('Messenger tracing support cannot be enabled because the Messenger integration is disabled. Enable the "sentry.messenger" option.');
+            }
+
+            return;
+        }
+
+        if (!$isConfigEnabled) {
+            $container->getDefinition(MessengerListener::class)->setArgument(4, false);
+
+            return;
+        }
+
+        // The tracing `enabled` node can be an env var, which is resolved when the listeners run
+        $container->getDefinition(MessengerListener::class)->setArgument(4, $config['enabled']);
+
+        $container->register(TraceStampListener::class, TraceStampListener::class)
+            ->setArguments([
+                new Reference(Sentry::class),
+                $config['enabled'],
+                new Reference('messenger.senders_locator', ContainerInterface::IGNORE_ON_INVALID_REFERENCE),
+            ])
+            ->addTag('kernel.event_listener', ['event' => SendMessageToTransportsEvent::class, 'method' => 'handleSendMessageToTransportsEvent']);
     }
 
     /**

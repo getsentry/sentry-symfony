@@ -69,6 +69,9 @@ final class ConfigurationTest extends TestCase
                 'http_client' => [
                     'enabled' => class_exists(HttpClient::class),
                 ],
+                'messenger' => [
+                    'enabled' => false,
+                ],
                 'console' => [
                     'excluded_commands' => ['messenger:consume'],
                 ],

@@ -1,0 +1,6 @@
+sentry:
+  tracing:
+    messenger:
+      enabled: true
+  options:
+    traces_sample_rate: 1

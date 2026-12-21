@@ -7,9 +7,12 @@ namespace Sentry\SentryBundle\EventListener;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\ExceptionMechanism;
+use Sentry\SentryBundle\Messenger\SentryTraceStamp;
 use Sentry\SentryBundle\Sentry;
 use Sentry\SentrySdk;
 use Sentry\State\IsolationScope;
+use Sentry\Tracing\PropagationContext;
+use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -58,15 +61,29 @@ final class MessengerListener
     private $ownsActiveContext = false;
 
     /**
+     * @var bool Whether to continue the trace of the dispatching code while each message is handled
+     */
+    private $traceMessages;
+
+    /**
+     * The traces of the messages that are being handled, by the object ID of their message.
+     *
+     * @var array<int, array{propagationContext: PropagationContext, previousPropagationContext: PropagationContext}>
+     */
+    private $messageTraces = [];
+
+    /**
      * @param bool $captureSoftFails        Whether to capture errors thrown while processing a message that will be retried
      * @param bool $isolateContextByMessage Whether messages should have isolated runtime contexts
+     * @param bool $traceMessages           Whether to continue the trace of the dispatching code while each message is handled
      */
-    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null)
+    public function __construct(Sentry $sentry, bool $captureSoftFails = true, bool $isolateContextByMessage = true, ?ConsoleListener $consoleListener = null, bool $traceMessages = false)
     {
         $this->sentry = $sentry;
         $this->captureSoftFails = $captureSoftFails;
         $this->isolateContextByMessage = $isolateContextByMessage;
         $this->consoleListener = $consoleListener;
+        $this->traceMessages = $traceMessages;
     }
 
     /**
@@ -88,6 +105,12 @@ final class MessengerListener
             $this->sentry->withIsolationScope(function (IsolationScope $scope) use ($event): void {
                 $envelope = $event->getEnvelope();
                 $exception = $event->getThrowable();
+                $messageTrace = $this->messageTraces[spl_object_id($envelope->getMessage())] ?? null;
+
+                // With batch handlers, the trace of another message can be the active one
+                if (null !== $messageTrace) {
+                    $scope->setPropagationContext($messageTrace['propagationContext']);
+                }
 
                 $scope->setTag('messenger.receiver_name', $event->getReceiverName());
                 $scope->setTag('messenger.message_class', \get_class($envelope->getMessage()));
@@ -102,7 +125,7 @@ final class MessengerListener
                 $this->captureException($exception, $event->willRetry());
             });
         } finally {
-            $this->finishMessageHandling($shouldFlushClient);
+            $this->finishMessageHandling($event->getEnvelope(), $shouldFlushClient);
         }
     }
 
@@ -113,7 +136,7 @@ final class MessengerListener
      */
     public function handleWorkerMessageHandledEvent(WorkerMessageHandledEvent $event): void
     {
-        $this->finishMessageHandling(true);
+        $this->finishMessageHandling($event->getEnvelope(), true);
     }
 
     /**
@@ -121,27 +144,19 @@ final class MessengerListener
      */
     public function handleWorkerMessageReceivedEvent(WorkerMessageReceivedEvent $event): void
     {
-        if (!$this->isolateContextByMessage) {
+        if (!$this->isolateContextByMessage && !$this->traceMessages) {
             return;
         }
 
         $this->receivedEvent = $event;
 
-        $scope = new IsolationScope();
-        SentrySdk::startContext($scope);
-        if ($scope === SentrySdk::getIsolationScope()) {
-            $this->ownsActiveContext = true;
-
-            if (null !== $this->consoleListener) {
-                $this->consoleListener->applyCommandContext($scope);
-            }
-
-            return;
+        if ($this->isolateContextByMessage) {
+            $this->startMessageScope();
         }
 
-        // startContext() reuses an active context. Push a copy of its isolation scope so the message data does not leak into it.
-        $this->sentry->pushIsolationScope();
-        ++$this->pushedScopes;
+        if ($this->traceMessages) {
+            $this->continueMessageTrace($event->getEnvelope());
+        }
     }
 
     /**
@@ -160,6 +175,7 @@ final class MessengerListener
         $this->receivedEvent = null;
 
         if (!$receivedEvent->shouldHandle()) {
+            $this->endMessageTrace($receivedEvent->getEnvelope());
             $this->closeMessageScope();
         }
     }
@@ -199,9 +215,76 @@ final class MessengerListener
         $this->sentry->captureEvent(Event::createEvent(), $hint);
     }
 
-    private function finishMessageHandling(bool $shouldFlushClient): void
+    private function startMessageScope(): void
+    {
+        $scope = new IsolationScope();
+        SentrySdk::startContext($scope);
+        if ($scope === SentrySdk::getIsolationScope()) {
+            $this->ownsActiveContext = true;
+
+            if (null !== $this->consoleListener) {
+                $this->consoleListener->applyCommandContext($scope);
+            }
+
+            return;
+        }
+
+        // startContext() reuses an active context. Push a copy of its isolation scope so the message data does not leak into it.
+        $this->sentry->pushIsolationScope();
+        ++$this->pushedScopes;
+    }
+
+    /**
+     * Continues the trace of the code that dispatched the message, or starts a new one when the message has none.
+     */
+    private function continueMessageTrace(Envelope $envelope): void
+    {
+        $previousPropagationContext = $this->sentry->getIsolationScope()->getPropagationContext();
+
+        /** @var SentryTraceStamp|null $traceStamp */
+        $traceStamp = $envelope->last(SentryTraceStamp::class);
+
+        $this->sentry->continueTrace(
+            null !== $traceStamp ? $traceStamp->getSentryTrace() : '',
+            null !== $traceStamp ? $traceStamp->getBaggage() : ''
+        );
+
+        $this->messageTraces[spl_object_id($envelope->getMessage())] = [
+            'propagationContext' => $this->sentry->getIsolationScope()->getPropagationContext(),
+            'previousPropagationContext' => $previousPropagationContext,
+        ];
+    }
+
+    private function endMessageTrace(Envelope $envelope): void
+    {
+        $id = spl_object_id($envelope->getMessage());
+
+        if (!isset($this->messageTraces[$id])) {
+            return;
+        }
+
+        $messageTrace = $this->messageTraces[$id];
+        unset($this->messageTraces[$id]);
+
+        // Without an isolated scope for the message, the trace of the message would leak into the next one
+        if ($messageTrace['propagationContext'] === $this->sentry->getIsolationScope()->getPropagationContext()) {
+            $this->sentry->getIsolationScope()->setPropagationContext($messageTrace['previousPropagationContext']);
+
+            return;
+        }
+
+        // Batch handlers acknowledge messages out of order. A message received after this one must not restore its trace.
+        foreach ($this->messageTraces as $otherId => $otherMessageTrace) {
+            if ($messageTrace['propagationContext'] === $otherMessageTrace['previousPropagationContext']) {
+                $this->messageTraces[$otherId]['previousPropagationContext'] = $messageTrace['previousPropagationContext'];
+            }
+        }
+    }
+
+    private function finishMessageHandling(Envelope $envelope, bool $shouldFlushClient): void
     {
         $this->receivedEvent = null;
+        $this->endMessageTrace($envelope);
         $this->closeMessageScope();
 
         if (!$this->isolateContextByMessage && $shouldFlushClient) {

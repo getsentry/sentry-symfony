@@ -109,6 +109,8 @@ sentry:
             enabled: false
         http_client:
             enabled: false
+        messenger:
+            enabled: false
         console:
             excluded_commands:
               - app:command

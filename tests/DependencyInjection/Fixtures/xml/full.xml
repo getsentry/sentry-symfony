@@ -97,6 +97,7 @@
             <sentry:twig enabled="false" />
             <sentry:cache enabled="false" />
             <sentry:http-client enabled="false" />
+            <sentry:messenger enabled="false" />
             <sentry:console>
                 <sentry:excluded-command>app:command</sentry:excluded-command>
             </sentry:console>

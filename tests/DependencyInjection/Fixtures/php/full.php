@@ -116,6 +116,9 @@ $container->loadFromExtension('sentry', [
         'cache' => [
             'enabled' => false,
         ],
+        'messenger' => [
+            'enabled' => false,
+        ],
         'console' => [
             'excluded_commands' => ['app:command'],
         ],
