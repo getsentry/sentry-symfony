@@ -75,6 +75,17 @@ services:
       - { name: kernel.event_listener, event: console.command, method: handleConsoleCommandEvent, priority: 118 }
       - { name: kernel.event_listener, event: console.terminate, method: handleConsoleTerminateEvent, priority: -54 }
 
+  Sentry\SentryBundle\EventListener\TracingMessengerListener:
+    arguments: ['@Sentry\SentryBundle\Sentry']
+    tags:
+      # Run after MessengerListener (priority 50) and normal shouldHandle() listeners, and before SchedulerListener (priority -1024)
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent', method: handleWorkerMessageReceivedEvent, priority: -64 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageHandledEvent', method: handleWorkerMessageHandledEvent, priority: -64 }
+      # Finish the transaction before MessengerListener (priority -128) ends/flushes the context, then restore the parent span after error capture
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageFailedEvent', method: handleWorkerMessageFailedEvent, priority: -120 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageFailedEvent', method: cleanupFailedMessageSpan, priority: -136 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerRunningEvent', method: handleWorkerRunningEvent, priority: 520 }
+
   Sentry\SentryBundle\EventListener\MessengerListener:
     arguments: ['@Sentry\SentryBundle\Sentry']
     tags:

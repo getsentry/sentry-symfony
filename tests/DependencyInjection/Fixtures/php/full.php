@@ -110,6 +110,9 @@ $container->loadFromExtension('sentry', [
         'http_client' => [
             'enabled' => false,
         ],
+        'messenger' => [
+            'enabled' => false,
+        ],
         'twig' => [
             'enabled' => false,
         ],

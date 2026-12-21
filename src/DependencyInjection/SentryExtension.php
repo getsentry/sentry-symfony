@@ -19,6 +19,7 @@ use Sentry\SentryBundle\EventListener\LoginListener;
 use Sentry\SentryBundle\EventListener\MessengerListener;
 use Sentry\SentryBundle\EventListener\SchedulerListener;
 use Sentry\SentryBundle\EventListener\TracingConsoleListener;
+use Sentry\SentryBundle\EventListener\TracingMessengerListener;
 use Sentry\SentryBundle\EventListener\TracingRequestListener;
 use Sentry\SentryBundle\EventListener\TracingSubRequestListener;
 use Sentry\SentryBundle\Integration\IntegrationConfigurator;
@@ -40,6 +41,7 @@ use Symfony\Component\DependencyInjection\Loader;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpKernel\DependencyInjection\ConfigurableExtension;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Scheduler\Event\PreRunEvent;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
@@ -104,6 +106,7 @@ final class SentryExtension extends ConfigurableExtension
         $this->registerTwigTracingConfiguration($container, $tracingConfig);
         $this->registerCacheTracingConfiguration($container, $tracingConfig);
         $this->registerHttpClientTracingConfiguration($container, $tracingConfig);
+        $this->registerMessengerTracingConfiguration($container, $tracingConfig);
 
         if (!interface_exists(TokenStorageInterface::class)) {
             $container->removeDefinition(LoginListener::class);
@@ -471,6 +474,34 @@ final class SentryExtension extends ConfigurableExtension
         }
 
         $container->setParameter('sentry.tracing.http_client.enabled', $isConfigEnabled);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function registerMessengerTracingConfiguration(ContainerBuilder $container, array $config): void
+    {
+        /** @var array<string, mixed> $messengerConfig */
+        $messengerConfig = $config['messenger'];
+        $isConfigEnabled = $this->isConfigEnabled($container, $config)
+            && $this->isConfigEnabled($container, $messengerConfig);
+
+        if ($isConfigEnabled && !interface_exists(MessageBusInterface::class)) {
+            throw new \LogicException('Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
+        }
+
+        // MessengerListener isolates the messages and continues their traces. Without it, all messages would share the trace of the worker.
+        $isConfigEnabled = $isConfigEnabled && $container->hasDefinition(MessengerListener::class);
+
+        $container->setParameter('sentry.tracing.messenger.enabled', $isConfigEnabled);
+
+        if (!$isConfigEnabled) {
+            $container->removeDefinition(TracingMessengerListener::class);
+
+            return;
+        }
+
+        $container->getDefinition(TracingMessengerListener::class)->setArgument('$enabled', $config['enabled']);
     }
 
     /**

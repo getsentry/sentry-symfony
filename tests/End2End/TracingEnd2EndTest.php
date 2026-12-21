@@ -117,14 +117,26 @@ class TracingEnd2EndTest extends WebTestCase
             return [] !== $event->getExceptions();
         }));
 
-        $this->assertCount(1, $transactions);
+        $this->assertCount(2, $transactions);
         $this->assertCount(1, $errorEvents);
 
-        $transactionTraceContext = $transactions[0]->getContexts()['trace'];
+        $httpTransaction = $transactions[0];
+        $queueTransaction = $transactions[1];
+
+        $httpTraceContext = $httpTransaction->getContexts()['trace'];
+        $queueTraceContext = $queueTransaction->getContexts()['trace'];
         $errorTraceContext = $errorEvents[0]->getContexts()['trace'];
 
-        $this->assertSame($transactionTraceContext['trace_id'], $errorTraceContext['trace_id']);
-        $this->assertSame($transactionTraceContext['span_id'], $errorTraceContext['parent_span_id'] ?? null);
+        $this->assertSame('http.server', $httpTraceContext['op']);
+        $this->assertSame('queue.process', $queueTraceContext['op']);
+        $this->assertSame('internal_error', $queueTraceContext['status']);
+        $queueTraceData = $queueTraceContext['data'] ?? null;
+        $this->assertIsArray($queueTraceData);
+        $this->assertSame('async', $queueTraceData['messaging.destination.name'] ?? null);
+        $this->assertSame($httpTraceContext['trace_id'], $queueTraceContext['trace_id']);
+        $this->assertSame($httpTraceContext['span_id'], $queueTraceContext['parent_span_id'] ?? null);
+        $this->assertSame($httpTraceContext['trace_id'], $errorTraceContext['trace_id']);
+        $this->assertSame($queueTraceContext['span_id'], $errorTraceContext['span_id']);
     }
 
     private function assertTracingEventCount(int $expectedCount): void
