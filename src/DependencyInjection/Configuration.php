@@ -360,6 +360,7 @@ final class Configuration implements ConfigurationInterface
         $rootNode
             ->children()
                 ->arrayNode('messenger')
+                    ->info('Captures errors of Messenger workers and adds the current trace to messages sent to async transports. Workers running version 6.0 or older of this bundle cannot decode these messages, so update all workers before the applications that send messages.')
                     ->{interface_exists(MessageBusInterface::class) ? 'canBeDisabled' : 'canBeEnabled'}()
                     ->children()
                         ->booleanNode('capture_soft_fails')->defaultTrue()->end()
