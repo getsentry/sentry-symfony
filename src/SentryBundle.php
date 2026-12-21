@@ -9,6 +9,7 @@ use Sentry\SentryBundle\DependencyInjection\Compiler\BufferFlushPass;
 use Sentry\SentryBundle\DependencyInjection\Compiler\CacheTracingPass;
 use Sentry\SentryBundle\DependencyInjection\Compiler\DbalTracingPass;
 use Sentry\SentryBundle\DependencyInjection\Compiler\HttpClientTracingPass;
+use Sentry\SentryBundle\DependencyInjection\Compiler\MessengerTracingPass;
 use Sentry\SentryBundle\DependencyInjection\Compiler\MonologErrorReportingPass;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -28,6 +29,7 @@ final class SentryBundle extends Bundle
         // Run after CachePoolPass and ResolveChildDefinitionsPass, and before Symfony's CacheCollectorPass (priority 0).
         $container->addCompilerPass(new CacheTracingPass(), PassConfig::TYPE_BEFORE_REMOVING, 1);
         $container->addCompilerPass(new HttpClientTracingPass());
+        $container->addCompilerPass(new MessengerTracingPass());
         $container->addCompilerPass(new AddLoginListenerTagPass());
         $container->addCompilerPass(new BufferFlushPass());
         $container->addCompilerPass(new MonologErrorReportingPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -10);

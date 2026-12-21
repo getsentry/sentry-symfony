@@ -128,13 +128,19 @@ class TracingEnd2EndTest extends WebTestCase
         $errorTraceContext = $errorEvents[0]->getContexts()['trace'];
 
         $this->assertSame('http.server', $httpTraceContext['op']);
+        $publishSpans = array_values(array_filter($httpTransaction->getSpans(), static function ($span): bool {
+            return 'queue.publish' === $span->getOp();
+        }));
+        $this->assertCount(1, $publishSpans);
+        $this->assertSame('async', $publishSpans[0]->getData()['messaging.destination.name'] ?? null);
+
         $this->assertSame('queue.process', $queueTraceContext['op']);
         $this->assertSame('internal_error', $queueTraceContext['status']);
         $queueTraceData = $queueTraceContext['data'] ?? null;
         $this->assertIsArray($queueTraceData);
         $this->assertSame('async', $queueTraceData['messaging.destination.name'] ?? null);
         $this->assertSame($httpTraceContext['trace_id'], $queueTraceContext['trace_id']);
-        $this->assertSame($httpTraceContext['span_id'], $queueTraceContext['parent_span_id'] ?? null);
+        $this->assertSame((string) $publishSpans[0]->getSpanId(), $queueTraceContext['parent_span_id'] ?? null);
         $this->assertSame($httpTraceContext['trace_id'], $errorTraceContext['trace_id']);
         $this->assertSame($queueTraceContext['span_id'], $errorTraceContext['span_id']);
     }
