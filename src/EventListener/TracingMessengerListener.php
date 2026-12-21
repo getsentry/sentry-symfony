@@ -12,6 +12,7 @@ use Sentry\Tracing\SpanStatus;
 use Sentry\Tracing\TransactionContext;
 use Sentry\Tracing\TransactionSource;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\AbstractWorkerMessageEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
@@ -27,8 +28,6 @@ use Symfony\Component\Messenger\Stamp\TransportMessageIdStamp;
  */
 final class TracingMessengerListener
 {
-    private const MAX_TRACKED_MESSAGES = 100;
-
     /**
      * @var Sentry
      */
@@ -100,22 +99,15 @@ final class TracingMessengerListener
 
         $scope->setSpan($span);
 
-        if (\count($this->spans) >= self::MAX_TRACKED_MESSAGES) {
-            $this->spans->rewind();
-            if ($this->spans->valid()) {
-                unset($this->spans[$this->spans->current()]);
-            }
-        }
-
         $this->spans[$message] = [$span, $parentSpan, $scope];
     }
 
     public function handleWorkerMessageHandledEvent(WorkerMessageHandledEvent $event): void
     {
+        $message = $this->getTrackedMessage($event);
         $this->receivedEvent = null;
-        $message = $event->getEnvelope()->getMessage();
 
-        if (!isset($this->spans[$message])) {
+        if (null === $message) {
             return;
         }
 
@@ -129,10 +121,9 @@ final class TracingMessengerListener
 
     public function handleWorkerMessageFailedEvent(WorkerMessageFailedEvent $event): void
     {
-        $this->receivedEvent = null;
-        $message = $event->getEnvelope()->getMessage();
+        $message = $this->getTrackedMessage($event);
 
-        if (!isset($this->spans[$message])) {
+        if (null === $message) {
             return;
         }
 
@@ -147,9 +138,10 @@ final class TracingMessengerListener
      */
     public function cleanupFailedMessageSpan(WorkerMessageFailedEvent $event): void
     {
-        $message = $event->getEnvelope()->getMessage();
+        $message = $this->getTrackedMessage($event);
+        $this->receivedEvent = null;
 
-        if (!isset($this->spans[$message])) {
+        if (null === $message) {
             return;
         }
 
@@ -185,6 +177,18 @@ final class TracingMessengerListener
         unset($this->spans[$message]);
 
         $scope->setSpan($parentSpan);
+    }
+
+    private function getTrackedMessage(AbstractWorkerMessageEvent $event): ?object
+    {
+        $message = $event->getEnvelope()->getMessage();
+
+        // A middleware can replace the message, use the received one in that case
+        if (!isset($this->spans[$message]) && null !== $this->receivedEvent) {
+            $message = $this->receivedEvent->getEnvelope()->getMessage();
+        }
+
+        return isset($this->spans[$message]) ? $message : null;
     }
 
     /**

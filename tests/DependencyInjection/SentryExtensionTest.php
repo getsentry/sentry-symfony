@@ -215,6 +215,8 @@ abstract class SentryExtensionTest extends TestCase
         $container = $this->createContainerFromFixture('messenger_listener_disabled');
 
         $this->assertFalse($container->hasDefinition(MessengerListener::class));
+        $this->assertFalse($container->hasDefinition(TracingMessengerListener::class));
+        $this->assertFalse($container->getParameter('sentry.tracing.messenger.enabled'));
     }
 
     public function testSchedulerListenerIsRemovedByDefault(): void

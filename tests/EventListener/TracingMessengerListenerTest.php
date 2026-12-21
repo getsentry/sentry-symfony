@@ -228,6 +228,52 @@ final class TracingMessengerListenerTest extends TestCase
         $this->assertSame([], $this->transport->events);
     }
 
+    public function testLargeBatchSendsTransactionForEveryMessage(): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $messengerListener = new MessengerListener($this->sentry);
+        $tracingListener = new TracingMessengerListener($this->sentry);
+        $envelopes = [];
+
+        for ($i = 0; $i < 150; ++$i) {
+            $envelopes[] = $envelope = new Envelope(new Fixtures\SendDailyReportMessage());
+            $event = new WorkerMessageReceivedEvent($envelope, 'async');
+            $messengerListener->handleWorkerMessageReceivedEvent($event);
+            $tracingListener->handleWorkerMessageReceivedEvent($event);
+        }
+
+        foreach ($envelopes as $envelope) {
+            $event = new WorkerMessageHandledEvent($envelope, 'async');
+            $tracingListener->handleWorkerMessageHandledEvent($event);
+            $messengerListener->handleWorkerMessageHandledEvent($event);
+        }
+
+        $this->assertCount(150, $this->transport->events);
+    }
+
+    public function testFinishesTransactionWhenMiddlewareReplacesTheMessage(): void
+    {
+        if (!$this->supportsMessenger()) {
+            $this->markTestSkipped('Messenger not supported in this environment.');
+        }
+
+        $tracingListener = new TracingMessengerListener($this->sentry);
+
+        $tracingListener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent(new Envelope(new Fixtures\SendDailyReportMessage()), 'async'));
+        $tracingListener->handleWorkerMessageHandledEvent(new WorkerMessageHandledEvent(new Envelope(new Fixtures\SendDailyReportMessage()), 'async'));
+
+        $failedEvent = new WorkerMessageFailedEvent(new Envelope(new Fixtures\SendDailyReportMessage()), 'async', new \RuntimeException('failed'));
+        $tracingListener->handleWorkerMessageReceivedEvent(new WorkerMessageReceivedEvent(new Envelope(new Fixtures\SendDailyReportMessage()), 'async'));
+        $tracingListener->handleWorkerMessageFailedEvent($failedEvent);
+        $tracingListener->cleanupFailedMessageSpan($failedEvent);
+
+        $this->assertCount(2, $this->transport->events);
+        $this->assertNull($this->sentry->getSpan());
+    }
+
     public function testDisabledListenerDoesNotStartTransaction(): void
     {
         if (!$this->supportsMessenger()) {

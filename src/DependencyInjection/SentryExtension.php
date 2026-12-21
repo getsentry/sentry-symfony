@@ -490,6 +490,9 @@ final class SentryExtension extends ConfigurableExtension
             throw new \LogicException('Messenger tracing support cannot be enabled because the symfony/messenger Composer package is not installed.');
         }
 
+        // MessengerListener isolates the messages and continues their traces. Without it, all messages would share the trace of the worker.
+        $isConfigEnabled = $isConfigEnabled && $container->hasDefinition(MessengerListener::class);
+
         $container->setParameter('sentry.tracing.messenger.enabled', $isConfigEnabled);
 
         if (!$isConfigEnabled) {
