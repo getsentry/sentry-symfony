@@ -79,7 +79,8 @@ final class TraceableSender implements SenderInterface
 
             /** @var TransportMessageIdStamp|null $messageIdStamp */
             $messageIdStamp = $sentEnvelope->last(TransportMessageIdStamp::class);
-            if (null !== $messageIdStamp) {
+            // The envelope can already contain the ID of another transport that the message was sent to before
+            if (null !== $messageIdStamp && $messageIdStamp !== $envelope->last(TransportMessageIdStamp::class)) {
                 $messageId = $messageIdStamp->getId();
                 if (\is_scalar($messageId) || (\is_object($messageId) && method_exists($messageId, '__toString'))) {
                     $childSpan->setData(['messaging.message.id' => (string) $messageId]);

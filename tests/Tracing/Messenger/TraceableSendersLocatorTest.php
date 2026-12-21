@@ -176,6 +176,23 @@ final class TraceableSendersLocatorTest extends TestCase
         $this->assertSame($publishSpan->toTraceparent(), $traceStamp->getSentryTrace());
     }
 
+    public function testTraceableSenderIgnoresMessageIdOfPreviousTransport(): void
+    {
+        $transaction = $this->sentry->startTransaction(TransactionContext::make()->setName('parent transaction'));
+        $this->sentry->setSpan($transaction);
+
+        $innerSender = $this->createMock(SenderInterface::class);
+        $innerSender->method('send')->willReturnArgument(0);
+
+        $sender = new TraceableSender($innerSender, $this->sentry, 'async');
+        $sender->send(new Envelope(new SendDailyReportMessage(), [new TransportMessageIdStamp('previous-transport-id')]));
+        $transaction->finish();
+
+        $spans = $this->transport->events[0]->getSpans();
+        $this->assertCount(1, $spans);
+        $this->assertSame(['messaging.destination.name' => 'async'], $spans[0]->getData());
+    }
+
     public function testTraceableSenderMarksSpanAsInternalErrorWhenTransportThrows(): void
     {
         $transaction = $this->sentry->startTransaction(TransactionContext::make()->setName('GET /dispatch'));
