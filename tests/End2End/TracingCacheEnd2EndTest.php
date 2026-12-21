@@ -117,10 +117,11 @@ class TracingCacheEnd2EndTest extends WebTestCase
         $message = $sent[0]->getMessage();
         $this->assertInstanceOf(EarlyExpirationMessage::class, $message);
         $spans = StubTransport::$events[0]->getSpans();
-        $this->assertCount(1, $spans);
+        $this->assertCount(2, $spans);
         $this->assertSame('cache.get', $spans[0]->getOp());
         $this->assertSame(6, $spans[0]->getData('cache.item_size'));
         $this->assertNull($spans[0]->getData('cache.hit'));
+        $this->assertSame('queue.publish', $spans[1]->getOp());
 
         $handler = $container->get('test.cache_refresh_handler');
         $this->assertInstanceOf(EarlyExpirationHandler::class, $handler);
