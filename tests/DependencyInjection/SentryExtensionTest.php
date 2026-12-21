@@ -197,6 +197,10 @@ abstract class SentryExtensionTest extends TestCase
                     'method' => 'handleWorkerRunningEvent',
                     'priority' => 512,
                 ],
+                [
+                    'event' => SendMessageToTransportsEvent::class,
+                    'method' => 'handleSendMessageToTransportsEvent',
+                ],
             ],
         ], $definition->getTags());
 

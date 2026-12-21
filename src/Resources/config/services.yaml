@@ -85,6 +85,7 @@ services:
       - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent', method: handleWorkerMessageReceivedEvent, priority: 50 }
       # Run before other WorkerRunningEvent listeners (e.g. DispatchPcntlSignalListener at 100) so a skipped message's scope/context is already closed
       - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\WorkerRunningEvent', method: handleWorkerRunningEvent, priority: 512 }
+      - { name: kernel.event_listener, event: 'Symfony\Component\Messenger\Event\SendMessageToTransportsEvent', method: handleSendMessageToTransportsEvent }
 
   Sentry\SentryBundle\EventListener\SchedulerListener:
     arguments:

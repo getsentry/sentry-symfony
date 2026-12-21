@@ -7,8 +7,11 @@ namespace Sentry\SentryBundle\Tests\End2End;
 use Sentry\Event;
 use Sentry\EventType;
 use Sentry\SentryBundle\Tests\End2End\App\KernelWithTracing;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
 
 /**
  * @runTestsInSeparateProcesses
@@ -82,6 +85,46 @@ class TracingEnd2EndTest extends WebTestCase
 
         // The span was started after the sub-request, the transaction must still be open then
         $this->assertContains('after.sub_request', $spanOps);
+    }
+
+    public function testMessengerPropagatesHttpTransactionTraceToConsumedMessage(): void
+    {
+        if (!interface_exists(MessageBusInterface::class)) {
+            $this->markTestSkipped('Messenger missing');
+        }
+
+        $client = static::createClient(['debug' => false]);
+        $client->request('GET', '/dispatch-unrecoverable-message');
+
+        $response = $client->getResponse();
+        $this->assertInstanceOf(Response::class, $response);
+        $this->assertSame(200, $response->getStatusCode());
+
+        $application = new Application($client->getKernel());
+        $commandTester = new CommandTester($application->find('messenger:consume'));
+        $commandTester->execute([
+            'receivers' => ['async'],
+            '--limit' => 1,
+            '--time-limit' => 1,
+        ]);
+
+        $this->assertSame(0, $commandTester->getStatusCode());
+
+        $transactions = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return EventType::transaction() === $event->getType();
+        }));
+        $errorEvents = array_values(array_filter(StubTransport::$events, static function (Event $event): bool {
+            return [] !== $event->getExceptions();
+        }));
+
+        $this->assertCount(1, $transactions);
+        $this->assertCount(1, $errorEvents);
+
+        $transactionTraceContext = $transactions[0]->getContexts()['trace'];
+        $errorTraceContext = $errorEvents[0]->getContexts()['trace'];
+
+        $this->assertSame($transactionTraceContext['trace_id'], $errorTraceContext['trace_id']);
+        $this->assertSame($transactionTraceContext['span_id'], $errorTraceContext['parent_span_id'] ?? null);
     }
 
     private function assertTracingEventCount(int $expectedCount): void
