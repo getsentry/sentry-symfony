@@ -169,7 +169,9 @@ final class SentryExtension extends ConfigurableExtension
         }
 
         if (!$container->hasParameter('kernel.build_dir')) {
-            $options['in_app_exclude'] = array_filter($options['in_app_exclude'], static function (string $value): bool {
+            /** @var string[] $inAppExclude */
+            $inAppExclude = $options['in_app_exclude'];
+            $options['in_app_exclude'] = array_filter($inAppExclude, static function (string $value): bool {
                 return '%kernel.build_dir%' !== $value;
             });
         }
