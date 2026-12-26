@@ -397,8 +397,6 @@ trait TraceableCacheAdapterTrait
      * Calculates the size of the cached item.
      *
      * @param mixed $value
-     *
-     * @return int|null
      */
     public static function getCacheItemSize($value): ?int
     {
@@ -426,9 +424,6 @@ trait TraceableCacheAdapterTrait
         };
     }
 
-    /**
-     * @return string|null
-     */
     protected function getCacheNamespace(): ?string
     {
         return $this->namespace;

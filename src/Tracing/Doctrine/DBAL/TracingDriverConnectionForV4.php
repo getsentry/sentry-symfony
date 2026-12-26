@@ -143,8 +143,6 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
-     *
-     * @return string|int
      */
     public function lastInsertId(): string|int
     {
