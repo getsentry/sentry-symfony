@@ -252,9 +252,6 @@ trait TraceableCacheAdapterTrait
      *
      * Use this method if you want to instrument {@see CacheInterface::get()}.
      *
-     * @param string                       $key
-     * @param callable                     $callback
-     * @param float|null                   $beta
      * @param array<int|string,mixed>|null $metadata
      *
      * @return mixed

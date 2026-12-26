@@ -102,8 +102,7 @@ class LoggingCommandTest extends WebTestCase
     }
 
     /**
-     * @param Log[]    $logs
-     * @param LogLevel $level
+     * @param Log[] $logs
      *
      * @return Log|null
      */

@@ -15,8 +15,6 @@ class MetricsRequestListener
     /**
      * Flushes all metrics on kernel termination.
      *
-     * @param TerminateEvent $event
-     *
      * @return void
      */
     public function handleKernelTerminateEvent(TerminateEvent $event): void

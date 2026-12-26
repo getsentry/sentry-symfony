@@ -39,7 +39,6 @@ final class TracingConsoleListener
     /**
      * Constructor.
      *
-     * @param Sentry   $sentry
      * @param string[] $excludedCommands The list of commands for which distributed tracing must be skipped
      * @param bool     $enabled          Whether tracing is enabled
      */

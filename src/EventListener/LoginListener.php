@@ -33,7 +33,6 @@ final class LoginListener
     /**
      * Constructor.
      *
-     * @param Sentry                     $sentry
      * @param TokenStorageInterface|null $tokenStorage The token storage
      */
     public function __construct(Sentry $sentry, ?TokenStorageInterface $tokenStorage)

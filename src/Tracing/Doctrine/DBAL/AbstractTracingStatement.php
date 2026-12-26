@@ -45,7 +45,6 @@ abstract class AbstractTracingStatement
     /**
      * Constructor.
      *
-     * @param Sentry                $sentry
      * @param Statement             $decoratedStatement The decorated statement
      * @param string                $sqlQuery           The SQL query executed by the decorated statement
      * @param array<string, string> $spanData           The span data

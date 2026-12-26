@@ -47,8 +47,7 @@ final class ConsoleListener
     /**
      * Constructor.
      *
-     * @param Sentry $sentry
-     * @param bool   $captureErrors Whether to capture console errors
+     * @param bool $captureErrors Whether to capture console errors
      */
     public function __construct(Sentry $sentry, bool $captureErrors = true)
     {

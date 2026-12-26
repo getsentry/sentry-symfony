@@ -22,8 +22,6 @@ final class ErrorListener
 
     /**
      * Constructor.
-     *
-     * @param Sentry $sentry
      */
     public function __construct(Sentry $sentry)
     {

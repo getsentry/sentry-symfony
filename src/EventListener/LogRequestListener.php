@@ -15,8 +15,6 @@ class LogRequestListener
     /**
      * Flushes the logs on kernel termination.
      *
-     * @param TerminateEvent $event
-     *
      * @return void
      */
     public function handleKernelTerminateEvent(TerminateEvent $event): void

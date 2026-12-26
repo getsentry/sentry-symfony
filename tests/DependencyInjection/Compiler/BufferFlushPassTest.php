@@ -29,8 +29,6 @@ class BufferFlushPassTest extends TestCase
     }
 
     /**
-     * @param Definition $definition
-     *
      * @return string[]
      */
     private function argumentToName(Definition $definition): array

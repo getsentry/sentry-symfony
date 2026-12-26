@@ -34,7 +34,6 @@ class TraceableCacheAdapterForV3 implements AdapterInterface, CacheInterface, Pr
     }
 
     /**
-     * @param Sentry           $sentry
      * @param AdapterInterface $decoratedAdapter The decorated cache adapter
      */
     public function __construct(Sentry $sentry, AdapterInterface $decoratedAdapter)

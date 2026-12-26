@@ -29,8 +29,6 @@ final class SubRequestListener
 
     /**
      * Constructor.
-     *
-     * @param Sentry $sentry
      */
     public function __construct(Sentry $sentry)
     {

@@ -34,8 +34,7 @@ final class TracingDriverConnectionFactoryForV2V3 implements TracingDriverConnec
     /**
      * Constructor.
      *
-     * @param Sentry $sentry
-     * @param bool   $ignorePrepareSpans Whether prepare spans should be ignored
+     * @param bool $ignorePrepareSpans Whether prepare spans should be ignored
      */
     public function __construct(Sentry $sentry, bool $ignorePrepareSpans = false)
     {
