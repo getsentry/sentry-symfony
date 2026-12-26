@@ -102,10 +102,7 @@ class LoggingCommandTest extends WebTestCase
     }
 
     /**
-     * @param Log[]    $logs
-     * @param LogLevel $level
-     *
-     * @return Log|null
+     * @param Log[] $logs
      */
     private function findOneByLevel(array $logs, LogLevel $level): ?Log
     {

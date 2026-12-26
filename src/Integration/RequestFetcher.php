@@ -36,8 +36,6 @@ final class RequestFetcher implements RequestFetcherInterface, ResetInterface
     private $httpMessageFactory;
 
     /**
-     * Class constructor.
-     *
      * @param RequestStack                     $requestStack       The request stack
      * @param HttpMessageFactoryInterface|null $httpMessageFactory The factory to convert Symfony requests to PSR-7 requests
      */

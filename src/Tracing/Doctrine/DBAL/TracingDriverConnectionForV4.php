@@ -70,9 +70,6 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
     private $ignorePrepareSpans;
 
     /**
-     * Constructor.
-     *
-     * @param Sentry                    $sentry
      * @param DriverConnectionInterface $decoratedConnection The connection to decorate
      * @param string                    $databasePlatform    The name of the database platform
      * @param array<string, mixed>      $params              The connection params
@@ -144,8 +141,6 @@ final class TracingDriverConnectionForV4 implements TracingDriverConnectionInter
 
     /**
      * {@inheritdoc}
-     *
-     * @return string|int
      */
     public function lastInsertId(): string|int
     {

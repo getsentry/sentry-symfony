@@ -30,10 +30,7 @@ final class TracingDriverConnectionFactoryForV4 implements TracingDriverConnecti
     private $ignorePrepareSpans;
 
     /**
-     * Constructor.
-     *
-     * @param Sentry $sentry
-     * @param bool   $ignorePrepareSpans Whether prepare spans should be ignored
+     * @param bool $ignorePrepareSpans Whether prepare spans should be ignored
      */
     public function __construct(Sentry $sentry, bool $ignorePrepareSpans = false)
     {

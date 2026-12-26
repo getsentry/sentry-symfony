@@ -252,9 +252,6 @@ trait TraceableCacheAdapterTrait
      *
      * Use this method if you want to instrument {@see CacheInterface::get()}.
      *
-     * @param string                       $key
-     * @param callable                     $callback
-     * @param float|null                   $beta
      * @param array<int|string,mixed>|null $metadata
      *
      * @return mixed
@@ -400,8 +397,6 @@ trait TraceableCacheAdapterTrait
      * Calculates the size of the cached item.
      *
      * @param mixed $value
-     *
-     * @return int|null
      */
     public static function getCacheItemSize($value): ?int
     {
@@ -429,9 +424,6 @@ trait TraceableCacheAdapterTrait
         };
     }
 
-    /**
-     * @return string|null
-     */
     protected function getCacheNamespace(): ?string
     {
         return $this->namespace;

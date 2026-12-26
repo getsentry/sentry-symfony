@@ -94,9 +94,6 @@ final class TracingRequestListener extends AbstractTracingRequestListener
         parent::handleKernelResponseEvent($event);
     }
 
-    /**
-     * @param ResponseEvent $event
-     */
     public function collectKernelResponseData(ResponseEvent $event): void
     {
         if (!$this->enabled || !$this->isMainRequest($event)) {

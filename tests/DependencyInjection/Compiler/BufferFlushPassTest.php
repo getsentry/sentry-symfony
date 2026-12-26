@@ -29,8 +29,6 @@ class BufferFlushPassTest extends TestCase
     }
 
     /**
-     * @param Definition $definition
-     *
      * @return string[]
      */
     private function argumentToName(Definition $definition): array
@@ -44,8 +42,6 @@ class BufferFlushPassTest extends TestCase
 
     /**
      * Tests that the flusher will only container references to handler that wrap sentry.
-     *
-     * @return void
      */
     public function testProcessWithMultipleHandlers(): void
     {
@@ -63,8 +59,6 @@ class BufferFlushPassTest extends TestCase
 
     /**
      * Tests that if no sentry handlers exist, there is also no flusher.
-     *
-     * @return void
      */
     public function testProcessWithoutSentryHandler(): void
     {
@@ -79,8 +73,6 @@ class BufferFlushPassTest extends TestCase
     /**
      * Tests that even if there are multiple sentry handler (for some reason), it will only
      * collect them and no others.
-     *
-     * @return void
      */
     public function testProcessWithMultipleSentryHandlers(): void
     {
@@ -101,8 +93,6 @@ class BufferFlushPassTest extends TestCase
     /**
      * Tests that handlers that are named sentry will not be flushed because the matching happens by class
      * name and not by service id.
-     *
-     * @return void
      */
     public function testProcessWithFakeSentryHandlers(): void
     {
@@ -120,8 +110,6 @@ class BufferFlushPassTest extends TestCase
 
     /**
      * Test that the flusher will work with named arguments.
-     *
-     * @return void
      */
     public function testProcessWithNamedArguments(): void
     {

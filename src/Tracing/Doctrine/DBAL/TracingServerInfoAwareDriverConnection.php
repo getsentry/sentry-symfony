@@ -24,8 +24,6 @@ final class TracingServerInfoAwareDriverConnection implements TracingDriverConne
     private $decoratedConnection;
 
     /**
-     * Constructor.
-     *
      * @param TracingDriverConnectionInterface $decoratedConnection The decorated connection
      */
     public function __construct(TracingDriverConnectionInterface $decoratedConnection)

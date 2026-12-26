@@ -24,7 +24,6 @@ final class TraceableTagAwareCacheAdapterForV2 implements TagAwareAdapterInterfa
     use TraceableCacheAdapterTrait;
 
     /**
-     * @param Sentry                   $sentry
      * @param TagAwareAdapterInterface $decoratedAdapter The decorated cache adapter
      */
     public function __construct(Sentry $sentry, TagAwareAdapterInterface $decoratedAdapter)

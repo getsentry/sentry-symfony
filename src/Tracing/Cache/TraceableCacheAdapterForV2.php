@@ -24,7 +24,6 @@ final class TraceableCacheAdapterForV2 implements AdapterInterface, CacheInterfa
     use TraceableCacheAdapterTrait;
 
     /**
-     * @param Sentry           $sentry
      * @param AdapterInterface $decoratedAdapter The decorated cache adapter
      */
     public function __construct(Sentry $sentry, AdapterInterface $decoratedAdapter)

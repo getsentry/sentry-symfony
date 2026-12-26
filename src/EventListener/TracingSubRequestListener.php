@@ -86,9 +86,6 @@ final class TracingSubRequestListener extends AbstractTracingRequestListener
         $span->setData(['http.response.status_code' => $response->getStatusCode()]);
     }
 
-    /**
-     * @param ResponseEvent $event
-     */
     public function collectKernelResponseData(ResponseEvent $event): void
     {
         if (!$this->enabled || $this->isMainRequest($event)) {

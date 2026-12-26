@@ -40,8 +40,6 @@ class BreadcrumbTestCommandTest extends WebTestCase
     /**
      * Tests that breadcrumbs are properly captured within a console command and not lost
      * on command termination.
-     *
-     * @return void
      */
     public function testBreadcrumbWithConsoleListener(): void
     {
@@ -84,8 +82,6 @@ class BreadcrumbTestCommandTest extends WebTestCase
     /**
      * Tests that the scope is reset after the command finished without any errors.
      *
-     * @return void
-     *
      * @throws \Throwable
      */
     public function testSubCommandBreadcrumbs(): void
@@ -122,8 +118,6 @@ class BreadcrumbTestCommandTest extends WebTestCase
 
     /**
      * Tests that the command that caused the crash is reported as `console.command` tag.
-     *
-     * @return void
      */
     public function testCrashingSubcommand(): void
     {
@@ -202,8 +196,6 @@ class BreadcrumbTestCommandTest extends WebTestCase
      * Tests that after a command was executed and finished, no information from that command
      * leaks into other commands that run afterwards.
      *
-     * @return void
-     *
      * @throws \Throwable
      */
     public function testRunSecondCommandAfterCrashingCommand(): void
@@ -235,8 +227,6 @@ class BreadcrumbTestCommandTest extends WebTestCase
 
     /**
      * Tests that even if no errors occur, breadcrumb information is available.
-     *
-     * @return void
      *
      * @throws \Throwable
      */

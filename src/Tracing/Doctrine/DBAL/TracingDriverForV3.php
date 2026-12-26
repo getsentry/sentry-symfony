@@ -24,8 +24,6 @@ final class TracingDriverForV3 extends AbstractDriverMiddleware
     private $connectionFactory;
 
     /**
-     * Constructor.
-     *
      * @param TracingDriverConnectionFactoryInterface $connectionFactory The connection factory
      * @param Driver                                  $decoratedDriver   The instance of the driver to decorate
      */

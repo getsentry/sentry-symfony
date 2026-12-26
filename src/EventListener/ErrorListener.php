@@ -20,11 +20,6 @@ final class ErrorListener
      */
     private $sentry;
 
-    /**
-     * Constructor.
-     *
-     * @param Sentry $sentry
-     */
     public function __construct(Sentry $sentry)
     {
         $this->sentry = $sentry;

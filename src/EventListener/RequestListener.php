@@ -24,11 +24,6 @@ final class RequestListener
      */
     private $sentry;
 
-    /**
-     * Constructor.
-     *
-     * @param Sentry $sentry
-     */
     public function __construct(Sentry $sentry/* , ?TokenStorageInterface $tokenStorage */)
     {
         $this->sentry = $sentry;

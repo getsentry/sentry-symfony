@@ -23,9 +23,6 @@ final class TwigTracingExtension extends AbstractExtension
      */
     private $spans;
 
-    /**
-     * @param Sentry $sentry
-     */
     public function __construct(Sentry $sentry)
     {
         $this->sentry = $sentry;
