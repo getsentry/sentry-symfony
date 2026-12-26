@@ -31,8 +31,6 @@ abstract class AbstractTracingRequestListener
     protected $enabled;
 
     /**
-     * Constructor.
-     *
      * @param bool $enabled Whether tracing is enabled
      */
     public function __construct(Sentry $sentry, bool $enabled = true)

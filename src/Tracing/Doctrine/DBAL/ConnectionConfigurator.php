@@ -18,8 +18,6 @@ final class ConnectionConfigurator
     private $tracingDriverMiddleware;
 
     /**
-     * Constructor.
-     *
      * @param TracingDriverMiddleware $tracingDriverMiddleware The driver middleware
      */
     public function __construct(TracingDriverMiddleware $tracingDriverMiddleware)

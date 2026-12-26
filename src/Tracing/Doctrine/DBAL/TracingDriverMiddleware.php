@@ -21,8 +21,6 @@ final class TracingDriverMiddleware implements MiddlewareInterface
     private $connectionFactory;
 
     /**
-     * Constructor.
-     *
      * @param TracingDriverConnectionFactoryInterface $connectionFactory The connection factory
      */
     public function __construct(TracingDriverConnectionFactoryInterface $connectionFactory)

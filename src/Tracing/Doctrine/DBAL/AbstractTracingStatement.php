@@ -43,8 +43,6 @@ abstract class AbstractTracingStatement
     private $parameters = [];
 
     /**
-     * Constructor.
-     *
      * @param Statement             $decoratedStatement The decorated statement
      * @param string                $sqlQuery           The SQL query executed by the decorated statement
      * @param array<string, string> $spanData           The span data

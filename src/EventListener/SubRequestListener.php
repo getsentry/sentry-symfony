@@ -27,9 +27,6 @@ final class SubRequestListener
      */
     private $requests;
 
-    /**
-     * Constructor.
-     */
     public function __construct(Sentry $sentry)
     {
         $this->sentry = $sentry;

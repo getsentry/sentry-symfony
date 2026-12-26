@@ -71,8 +71,6 @@ final class TracingDriverConnectionForV2V3 implements TracingDriverConnectionInt
     private $ignorePrepareSpans;
 
     /**
-     * Constructor.
-     *
      * @param DriverConnectionInterface $decoratedConnection The connection to decorate
      * @param string                    $databasePlatform    The name of the database platform
      * @param array<string, mixed>      $params              The connection params
