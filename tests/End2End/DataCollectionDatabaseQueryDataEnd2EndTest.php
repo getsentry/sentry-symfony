@@ -75,7 +75,7 @@ final class DataCollectionDatabaseQueryDataEnd2EndTest extends WebTestCase
         $this->assertSame($expectedQueryData, $queryData);
     }
 
-    public function queryDataDataProvider(): \Generator
+    public static function queryDataDataProvider(): \Generator
     {
         yield 'The data collection options collect query parameters by default' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],

@@ -99,7 +99,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function sampleRateOptionDataProvider(): \Generator
+    public static function sampleRateOptionDataProvider(): \Generator
     {
         yield [0];
         yield [1];
@@ -125,7 +125,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function sampleRateOptionWithInvalidValuesDataProvider(): \Generator
+    public static function sampleRateOptionWithInvalidValuesDataProvider(): \Generator
     {
         yield [
             -1,
@@ -164,7 +164,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function tracesSampleRateOptionDataProvider(): \Generator
+    public static function tracesSampleRateOptionDataProvider(): \Generator
     {
         yield [null];
         yield [0];
@@ -191,7 +191,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function tracesSampleRateOptionWithInvalidValuesDataProvider(): \Generator
+    public static function tracesSampleRateOptionWithInvalidValuesDataProvider(): \Generator
     {
         yield [
             -1,
@@ -230,7 +230,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function profilesSampleRateOptionDataProvider(): \Generator
+    public static function profilesSampleRateOptionDataProvider(): \Generator
     {
         yield [null];
         yield [0];
@@ -257,7 +257,7 @@ final class ConfigurationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function profilesSampleRateOptionWithInvalidValuesDataProvider(): \Generator
+    public static function profilesSampleRateOptionWithInvalidValuesDataProvider(): \Generator
     {
         yield [
             -1,
@@ -392,7 +392,7 @@ final class ConfigurationTest extends TestCase
         $this->assertSame($expected, $config['options']['trace_ignore_status_codes']);
     }
 
-    public function traceIgnoreStatusCodesOptionDataProvider(): \Generator
+    public static function traceIgnoreStatusCodesOptionDataProvider(): \Generator
     {
         yield 'single status code' => [[404], [404]];
         yield 'multiple status codes' => [[404, 403], [404, 403]];
@@ -416,7 +416,7 @@ final class ConfigurationTest extends TestCase
         $this->processConfiguration(['options' => ['trace_ignore_status_codes' => $value]]);
     }
 
-    public function traceIgnoreStatusCodesOptionWithInvalidValuesDataProvider(): \Generator
+    public static function traceIgnoreStatusCodesOptionWithInvalidValuesDataProvider(): \Generator
     {
         yield 'string' => [['not-a-status-code']];
         yield 'range as string' => [['500-599']];
@@ -439,7 +439,7 @@ final class ConfigurationTest extends TestCase
         $this->processConfiguration(['scheduler' => ['excluded_messages' => [$value]]]);
     }
 
-    public function schedulerExcludedMessagesWithInvalidValuesDataProvider(): \Generator
+    public static function schedulerExcludedMessagesWithInvalidValuesDataProvider(): \Generator
     {
         yield 'empty string' => [''];
         yield 'null' => [null];
@@ -458,7 +458,7 @@ final class ConfigurationTest extends TestCase
         $this->assertSame($value, $config['options']['strict_trace_continuation']);
     }
 
-    public function strictTraceContinuationOptionDataProvider(): \Generator
+    public static function strictTraceContinuationOptionDataProvider(): \Generator
     {
         yield [true];
         yield [false];
@@ -477,7 +477,7 @@ final class ConfigurationTest extends TestCase
         $this->assertSame($value, $config['options']['spotlight']);
     }
 
-    public function spotlightOptionDataProvider(): \Generator
+    public static function spotlightOptionDataProvider(): \Generator
     {
         yield [true];
         yield [false];
@@ -503,7 +503,7 @@ final class ConfigurationTest extends TestCase
         $this->assertSame($value, $config['tracing']['dbal']['ignore_prepare_spans']);
     }
 
-    public function ignorePrepareSpansOptionDataProvider(): \Generator
+    public static function ignorePrepareSpansOptionDataProvider(): \Generator
     {
         yield [true];
         yield [false];
@@ -614,7 +614,7 @@ final class ConfigurationTest extends TestCase
         $this->processConfiguration(['options' => ['data_collection' => $dataCollection]]);
     }
 
-    public function dataCollectionOptionWithInvalidValuesDataProvider(): \Generator
+    public static function dataCollectionOptionWithInvalidValuesDataProvider(): \Generator
     {
         yield [
             ['cookies' => ['mode' => 'invalid']],
@@ -664,7 +664,7 @@ final class ConfigurationTest extends TestCase
         $this->assertSame($maxRequestBodySize, $options->getMaxRequestBodySize());
     }
 
-    public function maxRequestBodySizeValuesDataProvider(): \Generator
+    public static function maxRequestBodySizeValuesDataProvider(): \Generator
     {
         yield ['never'];
         yield ['small'];
@@ -693,7 +693,7 @@ final class ConfigurationTest extends TestCase
         $this->processConfiguration(['options' => [$option => $value]]);
     }
 
-    public function optionsRemovedFromTheSdkDataProvider(): \Generator
+    public static function optionsRemovedFromTheSdkDataProvider(): \Generator
     {
         yield ['enable_tracing', true];
         yield ['attach_metric_code_locations', true];

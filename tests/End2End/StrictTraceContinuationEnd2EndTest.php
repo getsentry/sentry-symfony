@@ -88,7 +88,7 @@ final class StrictTraceContinuationEnd2EndTest extends WebTestCase
         }
     }
 
-    public function strictTraceContinuationDataProvider(): \Generator
+    public static function strictTraceContinuationDataProvider(): \Generator
     {
         yield ['strict_false_with_org.yml', 'sentry-org_id=1', true];
         yield ['strict_false_with_org.yml', '', true];

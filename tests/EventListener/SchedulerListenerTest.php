@@ -293,7 +293,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string|string[]}>
      */
-    public function handledRedispatchMessageDataProvider(): iterable
+    public static function handledRedispatchMessageDataProvider(): iterable
     {
         yield 'sync transport' => ['sync'];
         yield 'no transport and no route' => [[]];
@@ -344,7 +344,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{array<string, string[]>}>
      */
-    public function routedToTheSchedulerWorkerDataProvider(): iterable
+    public static function routedToTheSchedulerWorkerDataProvider(): iterable
     {
         yield 'no route' => [[]];
         yield 'sync transport' => [[SendDailyReportMessage::class => ['sync']]];
@@ -410,7 +410,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public function retryOfARedispatchedMessageDataProvider(): iterable
+    public static function retryOfARedispatchedMessageDataProvider(): iterable
     {
         yield 'retried by the worker of the transport' => ['async'];
         yield 'retried from the failure transport' => ['failed'];
@@ -460,7 +460,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string, callable(): object, string}>
      */
-    public function slugDataProvider(): iterable
+    public static function slugDataProvider(): iterable
     {
         yield 'message class' => ['default', static function () { return new SendDailyReportMessage(); }, 'default-send-daily-report-message'];
         yield 'command' => ['default', static function () { return new RunCommandMessage('app:send-report --force'); }, 'default-app-send-report'];
@@ -525,7 +525,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string, string}>
      */
-    public function customMonitorSlugDataProvider(): iterable
+    public static function customMonitorSlugDataProvider(): iterable
     {
         $default = 'default-send-daily-report-message';
 
@@ -590,7 +590,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{callable(): object, callable(): object, string}>
      */
-    public function sharedSlugDataProvider(): iterable
+    public static function sharedSlugDataProvider(): iterable
     {
         $report = static function (): object { return new SendDailyReportMessage(); };
         $custom = static function (): object { return new Envelope(new RunCommandMessage('app:custom'), [new SentryMonitorStamp('default-send-daily-report-message')]); };
@@ -640,7 +640,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string|null, bool}>
      */
-    public function excludedMessageDataProvider(): iterable
+    public static function excludedMessageDataProvider(): iterable
     {
         yield 'command name' => ['app:excluded --force', true];
         yield 'quoted command name' => ['"app:excluded" --force', true];
@@ -667,7 +667,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public function excludedMessageClassDataProvider(): iterable
+    public static function excludedMessageClassDataProvider(): iterable
     {
         yield 'message class' => [SendDailyReportMessage::class];
         yield 'message class with a leading backslash' => ['\\' . SendDailyReportMessage::class];
@@ -692,7 +692,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{callable(): object, string}>
      */
-    public function commandOrServiceCallClassDataProvider(): iterable
+    public static function commandOrServiceCallClassDataProvider(): iterable
     {
         $command = static function (): object { return new RunCommandMessage('app:send-report'); };
 
@@ -803,7 +803,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string, string|null}>
      */
-    public function timezoneDataProvider(): iterable
+    public static function timezoneDataProvider(): iterable
     {
         yield 'identifier' => ['America/New_York', 'America/New_York'];
         yield 'UTC' => ['UTC', 'UTC'];
@@ -849,7 +849,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public function cronReadDifferentlyDataProvider(): iterable
+    public static function cronReadDifferentlyDataProvider(): iterable
     {
         yield 'descending hour list' => ['0 22,6 * * *'];
         yield 'hour range before an earlier hour' => ['0 20,9-17 * * *'];
@@ -885,7 +885,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string, string|null}>
      */
-    public function stepLongerThanItsRangeDataProvider(): iterable
+    public static function stepLongerThanItsRangeDataProvider(): iterable
     {
         yield 'before a later hour' => ['0 8-9/2,12 * * *', '0 8-9/2,12 * * *'];
         yield 'after an earlier hour' => ['0 1,8-9/2 * * *', '0 1,8-9/2 * * *'];
@@ -937,7 +937,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{callable(): TriggerInterface, array<string, mixed>|null}>
      */
-    public function scheduleDataProvider(): iterable
+    public static function scheduleDataProvider(): iterable
     {
         $crontab = static function (string $value): array {
             return ['type' => 'crontab', 'value' => $value];
@@ -1010,7 +1010,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{callable(): TriggerInterface, string}>
      */
-    public function skippedScheduleDataProvider(): iterable
+    public static function skippedScheduleDataProvider(): iterable
     {
         yield 'unsupported decorator' => [static function () {
             return new ExcludeTimeTrigger(new PeriodicalTrigger('1 hour'), new \DateTimeImmutable('2026-06-01'), new \DateTimeImmutable('2026-06-02'));
@@ -1048,7 +1048,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{string, string, array<string, mixed>|null, 3?: string|null}>
      */
-    public function calendarIntervalDataProvider(): iterable
+    public static function calendarIntervalDataProvider(): iterable
     {
         $crontab = static function (string $value): array {
             return ['type' => 'crontab', 'value' => $value];
@@ -1368,7 +1368,7 @@ final class SchedulerListenerTest extends TestCase
     /**
      * @return iterable<string, array{array<string, int|string|null>, string, string, array{type: string, value: int|string, unit: string|null, timezone: string|null}|null}>
      */
-    public function monitorConfigStampDataProvider(): iterable
+    public static function monitorConfigStampDataProvider(): iterable
     {
         yield 'crontab with timezone' => [
             ['type' => 'crontab', 'value' => '0 * * * *', 'timezone' => 'Europe/Vienna', 'id' => 'abc123', 'slug' => 'report'],

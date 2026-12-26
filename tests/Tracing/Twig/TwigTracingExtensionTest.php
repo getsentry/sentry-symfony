@@ -65,7 +65,7 @@ final class TwigTracingExtensionTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function enterDataProvider(): \Generator
+    public static function enterDataProvider(): \Generator
     {
         yield [
             new Profile('main.twig', Profile::ROOT),

@@ -185,7 +185,7 @@ final class LoginListenerTest extends TestCase
         $this->assertEquals($expectedUser, $event->getUser());
     }
 
-    public function authenticationTokenDataProvider(): \Generator
+    public static function authenticationTokenDataProvider(): \Generator
     {
         if (version_compare(Kernel::VERSION, '5.4', '<')) {
             yield 'If the username is already set on the User context, then it is not overridden' => [
@@ -246,7 +246,7 @@ final class LoginListenerTest extends TestCase
         ];
     }
 
-    public function authenticationTokenForSymfonyVersionLowerThan54DataProvider(): \Generator
+    public static function authenticationTokenForSymfonyVersionLowerThan54DataProvider(): \Generator
     {
         if (version_compare(Kernel::VERSION, '5.4.0', '>=')) {
             return;
@@ -564,7 +564,7 @@ final class LoginListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function userInfoOptionDataProvider(): \Generator
+    public static function userInfoOptionDataProvider(): \Generator
     {
         yield 'data_collection.user_info defaults to TRUE' => [
             new Options(),

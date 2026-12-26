@@ -20,7 +20,7 @@ final class ErrorTypesParserTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function parseDataProvider(): \Generator
+    public static function parseDataProvider(): \Generator
     {
         yield [
             'E_ALL',
@@ -61,7 +61,7 @@ final class ErrorTypesParserTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function parseThrowsExceptionIfArgumentContainsInvalidCharactersDataProvider(): \Generator
+    public static function parseThrowsExceptionIfArgumentContainsInvalidCharactersDataProvider(): \Generator
     {
         yield ['foo'];
         yield ['-'];

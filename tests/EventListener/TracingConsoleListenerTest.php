@@ -69,7 +69,7 @@ final class TracingConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleCommandEventStartsTransactionIfNoSpanIsSetOnScopeDataProvider(): \Generator
+    public static function handleConsoleCommandEventStartsTransactionIfNoSpanIsSetOnScopeDataProvider(): \Generator
     {
         $transactionContext = new TransactionContext();
         $transactionContext->setOp('console.command');
@@ -129,7 +129,7 @@ final class TracingConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleCommandEventStartsChildSpanIfSpanIsSetOnScopeDataProvider(): \Generator
+    public static function handleConsoleCommandEventStartsChildSpanIfSpanIsSetOnScopeDataProvider(): \Generator
     {
         yield [
             new Command(),

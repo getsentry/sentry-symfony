@@ -186,7 +186,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function requestCollectsDataDataProvider(): \Generator
+    public static function requestCollectsDataDataProvider(): \Generator
     {
         yield 'The data collection options collect and filter the URL, headers and cookies' => [
             new Options(['data_collection' => []]),
@@ -262,7 +262,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function requestCollectsHeadersDataProvider(): \Generator
+    public static function requestCollectsHeadersDataProvider(): \Generator
     {
         yield 'Headers given as a map' => [
             [
@@ -384,7 +384,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function requestCollectsBodyDataProvider(): \Generator
+    public static function requestCollectsBodyDataProvider(): \Generator
     {
         yield 'The body of the json option is collected and filtered' => [
             new Options(['data_collection' => []]),
@@ -497,7 +497,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function jsonNotEncodedWhenCollectionDisabledDataProvider(): \Generator
+    public static function jsonNotEncodedWhenCollectionDisabledDataProvider(): \Generator
     {
         yield 'max_request_body_size is never' => [new Options(['data_collection' => [], 'max_request_body_size' => 'never'])];
         yield 'outgoing request bodies disabled' => [new Options(['data_collection' => ['http_bodies' => ['incomingResponse']]])];
@@ -585,7 +585,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function baseUriPropagationDataProvider(): \Generator
+    public static function baseUriPropagationDataProvider(): \Generator
     {
         yield 'inherited base URI' => ['receipt', [], 'https://www.example.com/api/receipt', true];
         yield 'request overrides the base URI' => ['receipt', ['base_uri' => 'https://other.example/'], 'https://other.example/receipt', false];
@@ -616,7 +616,7 @@ final class TraceableHttpClientTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function invalidBaseUriDataProvider(): \Generator
+    public static function invalidBaseUriDataProvider(): \Generator
     {
         yield 'malformed base URI' => ['https://www.example.com:invalid'];
         yield 'scheme-less base URI' => ['//www.example.com/api/'];

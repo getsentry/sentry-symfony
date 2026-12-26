@@ -98,7 +98,7 @@ final class TracingRequestListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleKernelRequestEventDataProvider(): \Generator
+    public static function handleKernelRequestEventDataProvider(): \Generator
     {
         $samplingContext = DynamicSamplingContext::fromHeader('');
         $samplingContext->freeze();
@@ -620,7 +620,7 @@ final class TracingRequestListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function collectKernelResponseDataDataProvider(): \Generator
+    public static function collectKernelResponseDataDataProvider(): \Generator
     {
         yield 'The data collection options collect and filter the headers, cookies and body' => [
             new Options(['data_collection' => []]),
@@ -680,7 +680,7 @@ final class TracingRequestListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function collectKernelResponseDataWithUnavailableContentDataProvider(): \Generator
+    public static function collectKernelResponseDataWithUnavailableContentDataProvider(): \Generator
     {
         yield 'The body of a streamed response is filtered, as it cannot be parsed' => [
             new Options(['data_collection' => []]),
@@ -877,7 +877,7 @@ final class TracingRequestListenerTest extends TestCase
         }, \ARRAY_FILTER_USE_KEY));
     }
 
-    public function handleKernelTerminateEventCollectsRequestDataDataProvider(): \Generator
+    public static function handleKernelTerminateEventCollectsRequestDataDataProvider(): \Generator
     {
         $server = ['HTTP_HOST' => 'www.example.com', 'CONTENT_TYPE' => 'application/json'];
 
