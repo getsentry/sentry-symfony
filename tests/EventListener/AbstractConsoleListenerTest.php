@@ -64,7 +64,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleCommmandEventDataProvider(): \Generator
+    public static function handleConsoleCommmandEventDataProvider(): \Generator
     {
         yield [
             new ConsoleCommandEvent(null, new ArrayInput([]), new NullOutput()),
@@ -140,7 +140,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleCommandEventFiltersSensitiveValuesDataProvider(): \Generator
+    public static function handleConsoleCommandEventFiltersSensitiveValuesDataProvider(): \Generator
     {
         yield 'The value of a sensitive option given after "="' => [
             ['bin/console', 'app:import', '--password=secret', '--limit=10'],
@@ -277,7 +277,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleCommandEventDefaultAndComplexOptionsDataProvider(): \Generator
+    public static function handleConsoleCommandEventDefaultAndComplexOptionsDataProvider(): \Generator
     {
         yield 'Unpassed options and arguments with defaults are omitted' => [
             ['bin/console', 'app:import'],
@@ -405,7 +405,7 @@ abstract class AbstractConsoleListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleConsoleErrorEventDataProvider(): \Generator
+    public static function handleConsoleErrorEventDataProvider(): \Generator
     {
         yield [true];
         yield [false];

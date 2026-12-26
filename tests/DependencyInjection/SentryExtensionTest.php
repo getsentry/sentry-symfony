@@ -709,7 +709,7 @@ abstract class SentryExtensionTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function dsnOptionIsSetOnClientOptionsDataProvider(): \Generator
+    public static function dsnOptionIsSetOnClientOptionsDataProvider(): \Generator
     {
         yield [
             'dsn_empty_string',
@@ -865,7 +865,7 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame($expectedRelease, $container->resolveEnvPlaceholders($options['release'], true));
     }
 
-    public function releaseOptionDataProvider(): \Generator
+    public static function releaseOptionDataProvider(): \Generator
     {
         yield 'If the release option is set to a concrete value, then no fallback occurs' => [
             'release_option_from_config',
@@ -898,7 +898,7 @@ abstract class SentryExtensionTest extends TestCase
         $this->assertSame($expectedRelease, self::callFormatReleaseVersion($version, $reference));
     }
 
-    public function formatReleaseVersionDataProvider(): \Generator
+    public static function formatReleaseVersionDataProvider(): \Generator
     {
         $reference = '7cd88c8a1b2c3d4e5f60718293a4b5c6d7e8f901';
 

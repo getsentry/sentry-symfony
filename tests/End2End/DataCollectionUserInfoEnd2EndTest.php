@@ -65,7 +65,7 @@ final class DataCollectionUserInfoEnd2EndTest extends WebTestCase
         $this->assertSame($expectedIpAddress, $transactionData['net.peer.ip'] ?? null);
     }
 
-    public function userInfoDataProvider(): \Generator
+    public static function userInfoDataProvider(): \Generator
     {
         yield 'data_collection.user_info is enabled by default' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],

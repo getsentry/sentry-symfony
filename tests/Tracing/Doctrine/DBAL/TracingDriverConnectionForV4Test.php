@@ -437,7 +437,7 @@ final class TracingDriverConnectionForV4Test extends DoctrineTestCase
     /**
      * @return \Generator<mixed>
      */
-    public function spanDataDataProvider(): \Generator
+    public static function spanDataDataProvider(): \Generator
     {
         yield [
             [],

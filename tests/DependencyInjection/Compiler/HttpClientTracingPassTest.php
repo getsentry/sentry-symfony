@@ -32,7 +32,7 @@ final class HttpClientTracingPassTest extends TestCase
         $this->assertSame(TraceableHttpClient::class, $container->getDefinition($httpClientServiceId)->getClass());
     }
 
-    public function processDataProvider(): \Generator
+    public static function processDataProvider(): \Generator
     {
         yield 'The framework version is >=6.3' => [
             'http_client.transport',
@@ -80,7 +80,7 @@ final class HttpClientTracingPassTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function processPassesTheDefaultHeadersDataProvider(): \Generator
+    public static function processPassesTheDefaultHeadersDataProvider(): \Generator
     {
         yield 'The framework version is >=6.3' => [
             'http_client.transport',
@@ -123,7 +123,7 @@ final class HttpClientTracingPassTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function processDoesNothingIfConditionsForEnablingTracingAreMissingDataProvider(): \Generator
+    public static function processDoesNothingIfConditionsForEnablingTracingAreMissingDataProvider(): \Generator
     {
         yield [
             true,

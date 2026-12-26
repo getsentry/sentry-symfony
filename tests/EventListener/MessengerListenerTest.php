@@ -232,7 +232,7 @@ final class MessengerListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleWorkerMessageFailedEventWithCaptureSoftFailsFlagDataProvider(): \Generator
+    public static function handleWorkerMessageFailedEventWithCaptureSoftFailsFlagDataProvider(): \Generator
     {
         yield '$captureSoftFails = FALSE && $willRetry = TRUE => KO' => [
             false,

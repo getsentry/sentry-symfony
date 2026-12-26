@@ -139,7 +139,7 @@ final class TracingStatementForV2Test extends DoctrineTestCase
     /**
      * @return \Generator<mixed>
      */
-    public function bindParamDataProvider(): \Generator
+    public static function bindParamDataProvider(): \Generator
     {
         yield '$length parameter not passed at all' => [
             [],

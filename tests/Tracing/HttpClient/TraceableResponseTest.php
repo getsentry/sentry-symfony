@@ -128,7 +128,7 @@ final class TraceableResponseTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function getContentCollectsResponseDataDataProvider(): \Generator
+    public static function getContentCollectsResponseDataDataProvider(): \Generator
     {
         yield 'The data collection options collect and filter response headers and cookies' => [
             new Options(['data_collection' => []]),
@@ -224,7 +224,7 @@ final class TraceableResponseTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function getContentCollectsResponseBodyDataProvider(): \Generator
+    public static function getContentCollectsResponseBodyDataProvider(): \Generator
     {
         yield 'A JSON body is collected and filtered' => [
             new Options(['data_collection' => []]),
@@ -312,7 +312,7 @@ final class TraceableResponseTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function errorResponseBodyIsCollectedDataProvider(): \Generator
+    public static function errorResponseBodyIsCollectedDataProvider(): \Generator
     {
         yield 'getContent() with a JSON body' => [
             'getContent',
@@ -380,7 +380,7 @@ final class TraceableResponseTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function unbufferedErrorResponseDataProvider(): \Generator
+    public static function unbufferedErrorResponseDataProvider(): \Generator
     {
         yield 'getContent()' => ['getContent', false];
         yield 'toArray()' => ['toArray', false];

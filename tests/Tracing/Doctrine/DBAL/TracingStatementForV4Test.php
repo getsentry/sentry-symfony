@@ -148,7 +148,7 @@ final class TracingStatementForV4Test extends DoctrineTestCase
     /**
      * @return \Generator<mixed>
      */
-    public function executeCollectsBoundParametersDataProvider(): \Generator
+    public static function executeCollectsBoundParametersDataProvider(): \Generator
     {
         yield 'The data collection options collect query parameters by default' => [
             new Options(['data_collection' => []]),

@@ -33,7 +33,7 @@ final class SampleRateEnvVarProcessorTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function getEnvDataProvider(): \Generator
+    public static function getEnvDataProvider(): \Generator
     {
         yield 'empty string' => ['', null];
         yield 'null' => [null, null];
@@ -70,7 +70,7 @@ final class SampleRateEnvVarProcessorTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function getEnvThrowsOnInvalidValueDataProvider(): \Generator
+    public static function getEnvThrowsOnInvalidValueDataProvider(): \Generator
     {
         yield ['foo', 'Non-numeric env var "SENTRY_TRACES_SAMPLE_RATE" cannot be used as a sample rate.'];
         yield ['1.5', 'The env var "SENTRY_TRACES_SAMPLE_RATE" must be a sample rate between 0 and 1, but got 1.5.'];

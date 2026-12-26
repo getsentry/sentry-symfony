@@ -110,7 +110,7 @@ final class RequestFetcherTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function fetchRequestParsedBodyDataProvider(): \Generator
+    public static function fetchRequestParsedBodyDataProvider(): \Generator
     {
         yield 'For a request without a content type, the empty parsed body is dropped' => [
             null,

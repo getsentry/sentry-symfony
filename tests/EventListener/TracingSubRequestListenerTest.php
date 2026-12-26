@@ -76,7 +76,7 @@ final class TracingSubRequestListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleKernelRequestEventDataProvider(): \Generator
+    public static function handleKernelRequestEventDataProvider(): \Generator
     {
         $request = Request::create('http://www.example.com/path');
         $request->attributes->set('_controller', 'App\\Controller::indexAction');
@@ -184,7 +184,7 @@ final class TracingSubRequestListenerTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function handleKernelRequestEventCollectsRequestUrlDataProvider(): \Generator
+    public static function handleKernelRequestEventCollectsRequestUrlDataProvider(): \Generator
     {
         yield 'client.options.data_collection.url_query_params defaults to denyList' => [
             new Options(['data_collection' => []]),

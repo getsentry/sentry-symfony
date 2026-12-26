@@ -62,7 +62,7 @@ final class DataCollectionIncomingRequestEnd2EndTest extends WebTestCase
         $this->assertSame($expectedUrl, $transactionData['http.url'] ?? null);
     }
 
-    public function transactionUrlDataProvider(): \Generator
+    public static function transactionUrlDataProvider(): \Generator
     {
         yield 'The data collection options keep the query string as received and filter sensitive values' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],

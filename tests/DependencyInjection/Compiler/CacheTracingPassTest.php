@@ -437,7 +437,7 @@ final class CacheTracingPassTest extends TestCase
     /**
      * @return \Generator<string, array{0: Definition}>
      */
-    public function unrecognizedEarlyExpirationWiringDataProvider(): \Generator
+    public static function unrecognizedEarlyExpirationWiringDataProvider(): \Generator
     {
         yield 'early_expiration_message_bus tag without setCallbackWrapper' => [
             (new Definition(FilesystemAdapter::class, ['', 0, sys_get_temp_dir()]))

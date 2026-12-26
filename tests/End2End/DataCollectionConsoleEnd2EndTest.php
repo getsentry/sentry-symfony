@@ -51,7 +51,7 @@ final class DataCollectionConsoleEnd2EndTest extends KernelTestCase
         $this->assertSame(['Full command' => $expectedFullCommand], StubTransport::$events[0]->getExtra());
     }
 
-    public function fullCommandDataProvider(): \Generator
+    public static function fullCommandDataProvider(): \Generator
     {
         yield 'The data collection options filter the values of sensitive options' => [
             [__DIR__ . '/App/config/data_collection/defaults.yml'],

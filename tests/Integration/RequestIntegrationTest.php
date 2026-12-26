@@ -76,7 +76,7 @@ final class RequestIntegrationTest extends TestCase
     /**
      * @return \Generator<mixed>
      */
-    public function requestBodyDataProvider(): \Generator
+    public static function requestBodyDataProvider(): \Generator
     {
         yield 'JSON body' => [
             'application/json',
